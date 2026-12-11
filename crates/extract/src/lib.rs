@@ -6,10 +6,13 @@
 //! rust-analyzer scip ─► scip ──┘
 //!
 //! git diff ───────────► git ─────► diff ──► Changes, by node of the Graph
+//!
+//! one function's source ► flow ──► Blocks: its control flow, summarized
 //! ```
 
 mod cargo;
 mod diff;
+mod flow;
 mod git;
 mod graph;
 mod scip;
@@ -23,6 +26,7 @@ use std::process::ExitStatus;
 use std::{env, io, process};
 
 pub use diff::{Change, ChangedLines};
+pub use flow::{Block, BlockKind, Exit};
 pub use git::{ChangeKind, GitError};
 pub use graph::{Edge, EdgeKind, Graph, Node, NodeKind, Reference, Span};
 
@@ -96,6 +100,14 @@ pub fn extract(repo: &Path, source: IndexSource) -> Result<Graph, Error> {
 /// The source text of `span`, for the code view.
 pub fn read_source(repo: &Path, span: &Span) -> Result<String, Error> {
     source::read(repo, span).map_err(Error::SourceRead)
+}
+
+/// The control flow of the function at `span`, for the summary view.
+/// Read from the file as it is now, so it needs no index.
+pub fn outline(repo: &Path, span: &Span) -> Result<Vec<Block>, Error> {
+    let text = source::read_file(repo, &span.file).map_err(Error::SourceRead)?;
+
+    flow::outline(&text, (span.start, span.end)).map_err(Error::SourceParse)
 }
 
 /// The nodes that differ between the revision `base` and the working

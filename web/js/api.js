@@ -3,6 +3,7 @@
 
 const GRAPH_URL = "/graph";
 const SOURCE_URL = "/source";
+const OUTLINE_URL = "/outline";
 const EVENTS_URL = "/events";
 const DIFF_URL = "/diff";
 const TOUR_URL = "/tour";
@@ -47,6 +48,20 @@ export async function fetchSource(span) {
   const response = await get(`${SOURCE_URL}?${query}`);
 
   return response.text();
+}
+
+// The control flow of the function at `span`, as nested blocks, e.g.
+//   [{ kind: "loop", label: "for node in nodes", start: 12, end: 20,
+//      children: [{ kind: "guard", label: "…", exit: "continue", … }] }]
+export async function fetchOutline(span) {
+  const query = new URLSearchParams({
+    file: span.file,
+    start: span.start,
+    end: span.end,
+  });
+  const response = await get(`${OUTLINE_URL}?${query}`);
+
+  return response.json();
 }
 
 async function get(url) {

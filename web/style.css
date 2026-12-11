@@ -9,6 +9,7 @@
   --module: light-dark(#e2e9f2, #272d35);
   --function: light-dark(#ffffff, #323a45);
   --type: light-dark(#fdf6e3, #3a3526);
+  --block: light-dark(#f4f6f9, #2a313a);
 
   --accent: light-dark(#2563eb, #6ea8fe);
   --panel: light-dark(#f1f3f5, #1b1e23);
@@ -180,6 +181,25 @@ main {
   display: inline;
   opacity: 0.75;
 }
+
+/* A function's control flow, between its title and its code. */
+.block > rect {
+  fill: var(--block);
+  stroke: var(--stroke);
+  vector-effect: non-scaling-stroke;
+}
+
+.block.open > rect { fill: none; }
+.block.loop > rect { stroke: var(--accent); }
+.block.loop > .label { fill: var(--accent); }
+.block.branch > rect,
+.block.arm > rect { stroke: var(--syntax-keyword); }
+.block.branch > .label { fill: var(--syntax-keyword); }
+.block.guard > rect { stroke: var(--changed); stroke-dasharray: 4 3; }
+.block.exit-fail > rect { stroke: var(--diff-removed); stroke-dasharray: 4 3; }
+.block.exit-return > rect { stroke: var(--diff-added); }
+.block.changed > rect { fill: color-mix(in srgb, var(--diff) 22%, var(--block)); }
+.block.open.changed > rect { fill: none; stroke-width: 2px; }
 
 /* Line metrics must match CODE in layout.js. */
 .node text.code,

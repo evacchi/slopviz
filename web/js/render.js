@@ -1,6 +1,7 @@
 // Level-of-detail renderer. The layout is fixed; zooming only decides
 // which nodes are open, i.e. have their content in the DOM.
-// A container's content is its children; a function's is its code.
+// A container's content is its children. A function's is a summary of
+// its control flow, then, closer, its code.
 //
 //   closed:  ┌─────────┐      open:  ┌ swim ───────┐
 //            │  swim   │             │ ┌──┐  ┌──┐  │
@@ -9,6 +10,7 @@
 
 import { drawCode } from "./code.js";
 import { CODE } from "./layout.js";
+import { drawSummary, planSummary } from "./summary.js";
 import { el, text } from "./svg.js";
 
 // Classes an agent's updates put on a node.
@@ -27,6 +29,13 @@ const OPEN_PX = 420;
 // A function shows its code once a line is this tall on screen, in px.
 const CODE_LINE_PX = 7;
 
+// What an open function shows.
+const CODE_DETAIL = "code";
+const SUMMARY_DETAIL = "summary";
+
+// A function is asked for its summary once it is this tall on screen, in px.
+const SUMMARY_PX = 40;
+
 // Label sizing, relative to the box. Monospace glyphs are ~0.6em wide.
 const GLYPH_RATIO = 0.6;
 const TITLE_HEIGHT_RATIO = 0.45;
@@ -38,8 +47,9 @@ const MAX_CORNER = 6;
 // Arrowhead, in screen px, pointing at the origin along +x.
 const HEAD_PATH = "M 0 0 L -7 -3 L -7 3 z";
 
-// `loadSource(span)` resolves to the text of a function's body.
-export function createRenderer(viewport, root, loadSource) {
+// `load.source(span)` resolves to the text of a function's body,
+// `load.outline(span)` to its control flow as nested blocks.
+export function createRenderer(viewport, root, load) {
   setAbsolute(root, 0, 0, 1);
   root.x = 0;
   root.y = 0;
@@ -60,7 +70,7 @@ export function createRenderer(viewport, root, loadSource) {
       bottom: (height - transform.y) / transform.k,
     };
 
-    visit(root, view, loadSource);
+    visit(root, view, load);
   }
 
   let selected = null;
@@ -102,7 +112,7 @@ export function createRenderer(viewport, root, loadSource) {
     // Redraw its code, so the edited lines show.
     if (node.open && hasCode(node)) {
       close(node);
-      visit(root, view, loadSource);
+      visit(root, view, load);
     }
   }
 
@@ -112,7 +122,7 @@ export function createRenderer(viewport, root, loadSource) {
     forget(root);
     setAbsolute(root, 0, 0, 1);
     viewport.append(drawNode(root));
-    visit(root, view, loadSource);
+    visit(root, view, load);
   }
 
   return { update, select, nodeAt, mark, rebuild };
@@ -143,36 +153,53 @@ function setAbsolute(node, x, y, scale) {
   }
 }
 
-function visit(node, view, loadSource) {
-  const wanted = isVisible(node, view) && isLargeEnough(node, view);
+function visit(node, view, load) {
+  const detail = isVisible(node, view) ? detailOf(node, view) : null;
 
-  if (wanted && !node.open) {
-    open(node, loadSource);
+  // A function switching between summary and code is drawn again.
+  if (node.open && node.detail !== detail) {
+    close(node);
   }
 
-  if (!wanted && node.open) {
-    close(node);
+  if (detail !== null && !node.open) {
+    open(node, detail, view, load);
   }
 
   if (!node.open) {
     return;
   }
 
+  if (detail === SUMMARY_DETAIL) {
+    refreshSummary(node, view);
+  }
+
   for (const child of node.children) {
-    visit(child, view, loadSource);
+    visit(child, view, load);
   }
 }
 
-function isLargeEnough(node, view) {
+// What `node` shows at this zoom: null keeps it closed.
+//
+//   zoom ──►   title   │   summary   │   code
+function detailOf(node, view) {
   if (node.children.length > 0) {
-    return screenSize(node, view) >= OPEN_PX;
+    return screenSize(node, view) >= OPEN_PX ? "children" : null;
   }
 
-  if (hasCode(node)) {
-    return CODE.lineHeight * node.absScale * view.k >= CODE_LINE_PX;
+  if (!hasCode(node)) {
+    return null;
   }
 
-  return false;
+  const scale = node.absScale * view.k;
+
+  if (CODE.lineHeight * scale >= CODE_LINE_PX) {
+    return CODE_DETAIL;
+  }
+
+  // Until its outline is known, a function is assumed to have a summary.
+  const legible = node.outline === undefined || planSummary(node, node.outline, scale) !== null;
+
+  return node.height * scale >= SUMMARY_PX && legible ? SUMMARY_DETAIL : null;
 }
 
 function hasCode(node) {
@@ -192,7 +219,7 @@ function screenSize(node, view) {
   return Math.sqrt(node.width * node.height) * node.absScale * view.k;
 }
 
-function open(node, loadSource) {
+function open(node, detail, view, load) {
   const scale = node.scale ?? 1;
   const content = el("g", { class: "content", transform: `scale(${scale})` });
   content.style.setProperty("--s", node.absScale * scale);
@@ -209,10 +236,15 @@ function open(node, loadSource) {
   node.group.classList.add("open");
   node.content = content;
   node.open = true;
+  node.detail = detail;
 
-  // After `node.content` is set: showCode compares against it.
-  if (hasCode(node)) {
-    showCode(node, content, loadSource);
+  // After `node.content` is set: both compare against it.
+  if (detail === CODE_DETAIL) {
+    showCode(node, content, load.source);
+  }
+
+  if (detail === SUMMARY_DETAIL) {
+    showSummary(node, content, view, load.outline);
   }
 }
 
@@ -226,6 +258,8 @@ function close(node) {
 function forget(node) {
   node.open = false;
   node.content = null;
+  node.detail = null;
+  node.summaryKey = null;
 
   for (const child of node.children) {
     child.group = null;
@@ -242,6 +276,41 @@ async function showCode(node, content, loadSource) {
   }
 
   drawCode(content, node, node.source);
+}
+
+// Fetches the outline once, then draws it if the node is still open.
+async function showSummary(node, content, view, loadOutline) {
+  node.outline ??= await loadOutline(node.span);
+
+  if (node.content !== content) {
+    return;
+  }
+
+  // Nothing to summarize, e.g. a one-line function: back to its title.
+  if (planSummary(node, node.outline, node.absScale * view.k) === null) {
+    close(node);
+    return;
+  }
+
+  refreshSummary(node, view);
+}
+
+// Draws the summary again when zooming opened or closed one of its blocks.
+function refreshSummary(node, view) {
+  if (node.outline === undefined) {
+    return;
+  }
+
+  const plan = planSummary(node, node.outline, node.absScale * view.k);
+
+  // Nothing legible anymore: the next visit closes it.
+  if (plan === null || plan.key === node.summaryKey) {
+    return;
+  }
+
+  node.summaryKey = plan.key;
+  node.content.replaceChildren();
+  drawSummary(node.content, node, node.outline, plan);
 }
 
 function drawNode(node) {

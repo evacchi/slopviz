@@ -3,6 +3,7 @@
 //! ```text
 //! GET  /graph                      nodes + edges (JSON)
 //! GET  /source?file=&start=&end=   source lines of a span (text)
+//! GET  /outline?file=&start=&end=  control flow of a function (JSON)
 //! GET  /diff                       nodes changed since the base (JSON)
 //! GET  /tour                       the tour being played, or null (JSON)
 //! POST /events                     a Command from an agent
@@ -22,7 +23,7 @@ use axum::response::IntoResponse;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::routing::get;
 use axum::{Json, Router};
-use extract::{Change, Graph, IndexSource, Span};
+use extract::{Block, Change, Graph, IndexSource, Span};
 use serde::Serialize;
 use tokio::net::TcpListener;
 use tokio::sync::{Notify, broadcast};
@@ -39,6 +40,7 @@ pub(crate) const EVENTS_ROUTE: &str = "/events";
 
 const GRAPH_ROUTE: &str = "/graph";
 const SOURCE_ROUTE: &str = "/source";
+const OUTLINE_ROUTE: &str = "/outline";
 const DIFF_ROUTE: &str = "/diff";
 const TOUR_ROUTE: &str = "/tour";
 
@@ -112,6 +114,7 @@ pub(crate) async fn run(
     let app = Router::new()
         .route(GRAPH_ROUTE, get(graph_json))
         .route(SOURCE_ROUTE, get(source_text))
+        .route(OUTLINE_ROUTE, get(outline_json))
         .route(DIFF_ROUTE, get(diff_json))
         .route(TOUR_ROUTE, get(tour_json))
         .route(EVENTS_ROUTE, get(subscribe).post(publish))
@@ -194,6 +197,15 @@ async fn source_text(
     Query(span): Query<Span>,
 ) -> Result<String, StatusCode> {
     extract::read_source(&app.repo, &span).map_err(|_| StatusCode::NOT_FOUND)
+}
+
+async fn outline_json(
+    State(app): State<Arc<App>>,
+    Query(span): Query<Span>,
+) -> Result<Json<Vec<Block>>, StatusCode> {
+    extract::outline(&app.repo, &span)
+        .map(Json)
+        .map_err(|_| StatusCode::NOT_FOUND)
 }
 
 async fn diff_json(State(app): State<Arc<App>>) -> Result<Json<Review>, StatusCode> {

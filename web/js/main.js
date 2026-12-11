@@ -8,7 +8,14 @@
 //   [ and ] through a review's changes
 //   or a tour's stops, space to play them
 
-import { fetchDiff, fetchGraph, fetchSource, fetchTour, subscribe } from "./api.js";
+import {
+  fetchDiff,
+  fetchGraph,
+  fetchOutline,
+  fetchSource,
+  fetchTour,
+  subscribe,
+} from "./api.js";
 import { createCamera } from "./camera.js";
 import { layout, lineRegion, resize } from "./layout.js";
 import { createRenderer } from "./render.js";
@@ -80,7 +87,7 @@ async function main() {
     plan();
 
     viewport.replaceChildren();
-    renderer = createRenderer(viewport, tree, fetchSource);
+    renderer = createRenderer(viewport, tree, { source: fetchSource, outline: fetchOutline });
     listTree();
   }
 
@@ -270,7 +277,7 @@ async function main() {
         continue;
       }
 
-      Object.assign(node, { span, refs, source: undefined });
+      Object.assign(node, { span, refs, source: undefined, outline: undefined });
       leaves.push(node);
     }
 
