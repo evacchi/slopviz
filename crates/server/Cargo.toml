@@ -1,0 +1,12 @@
+[package]
+name = "viz"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow = "1"
+axum = "0.8"
+clap = { version = "4", features = ["derive"] }
+extract.workspace = true
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
+tower-http = { version = "0.6", features = ["fs"] }

@@ -1,0 +1,9 @@
+[package]
+name = "extract"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+cargo_metadata = "0.23"
+serde.workspace = true
+thiserror = "2"

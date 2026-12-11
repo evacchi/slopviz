@@ -1,0 +1,48 @@
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#fafafa, #16181c);
+  --fill: light-dark(#ffffff, #22262c);
+  --stroke: light-dark(#9aa3ad, #5b6470);
+  --text: light-dark(#1c2025, #e4e7eb);
+  --edge: light-dark(#7a8490, #7f8894);
+}
+
+html, body {
+  height: 100%;
+  margin: 0;
+  background: var(--bg);
+}
+
+#canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  font: 13px ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.node rect {
+  fill: var(--fill);
+  stroke: var(--stroke);
+  rx: 6px;
+}
+
+.node.workspace > rect {
+  fill: none;
+  stroke-dasharray: 4 4;
+}
+
+.node text {
+  fill: var(--text);
+  dominant-baseline: central;
+}
+
+.edge {
+  fill: none;
+  stroke: var(--edge);
+  marker-end: url(#arrow);
+}
+
+#arrow path {
+  fill: var(--edge);
+}
