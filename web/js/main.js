@@ -21,25 +21,52 @@ async function main() {
   const canvas = document.getElementById("canvas");
   const status = document.getElementById("status");
   const caption = document.getElementById("caption");
+  const panel = document.getElementById("sidebar");
   const viewport = el("g", {});
   canvas.append(viewport);
 
-  status.textContent = "loading graph…";
-  const tree = buildTree(await fetchGraph());
+  // Replaced as a whole when the server rebuilds the graph.
+  let tree = null;
+  let nodes = new Map();
+  let renderer = null;
+  let sidebar = null;
+  let selected = null;
 
-  await layout(tree, (done, total) => {
-    status.textContent = `layout ${done}/${total}`;
-  });
-  status.textContent = "";
+  // Fetches the graph and positions it.
+  async function load() {
+    status.textContent = "loading graph…";
+    const next = buildTree(await fetchGraph());
 
-  const nodes = indexById(tree);
-  const renderer = createRenderer(viewport, tree, fetchSource);
+    await layout(next, (done, total) => {
+      status.textContent = `layout ${done}/${total}`;
+    });
+    status.textContent = "";
+
+    return next;
+  }
+
+  // Shows `next` in place of the current tree, keeping the edit marks.
+  function mount(next) {
+    const previous = nodes;
+
+    tree = next;
+    nodes = indexById(tree);
+    carryMarks(previous, nodes);
+
+    viewport.replaceChildren();
+    panel.replaceChildren();
+    renderer = createRenderer(viewport, tree, fetchSource);
+    sidebar = createSidebar(panel, tree, goTo);
+  }
+
+  mount(await load());
+
   const camera = createCamera(canvas, tree, (transform, size) => {
     renderer.update(transform, size.width, size.height);
   });
-  const sidebar = createSidebar(document.getElementById("sidebar"), tree, goTo);
 
   function show(node) {
+    selected = node;
     renderer.select(node);
     sidebar.select(node);
   }
@@ -118,13 +145,39 @@ async function main() {
     caption.textContent = say ?? "";
   }
 
+  // The server re-indexed: swap the whole graph, stay on the same node.
+  async function applyReload() {
+    const id = selected?.id;
+
+    mount(await load());
+    camera.refresh();
+
+    const node = nodes.get(id);
+
+    if (node === undefined) {
+      return;
+    }
+
+    show(node);
+    camera.flyTo(node);
+  }
+
+  function apply(update) {
+    switch (update.type) {
+      case "spans":
+        return applySpans(update.nodes);
+      case "reload":
+        return applyReload();
+      default:
+        return applyFocus(update);
+    }
+  }
+
   // One at a time: a focus must wait for the spans update before it.
   let queue = Promise.resolve();
 
   subscribe((update) => {
-    queue = queue
-      .then(() => (update.type === "spans" ? applySpans(update.nodes) : applyFocus(update)))
-      .catch((error) => console.error(error));
+    queue = queue.then(() => apply(update)).catch((error) => console.error(error));
   });
 
   // `#swim::node` opens the page focused on that node.
@@ -135,6 +188,20 @@ async function main() {
   }
 
   camera.jumpTo(start ?? tree);
+}
+
+// Ids are stable across re-indexing, so marks survive by id.
+function carryMarks(from, to) {
+  for (const [id, old] of from) {
+    const node = to.get(id);
+
+    if (node === undefined) {
+      continue;
+    }
+
+    node.touched = old.touched;
+    node.lines = old.lines;
+  }
 }
 
 function indexById(root) {

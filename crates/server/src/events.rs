@@ -36,6 +36,9 @@ pub(crate) enum Update {
     /// Functions moved within their file.
     Spans { nodes: Vec<Moved> },
 
+    /// The graph was rebuilt: fetch it again.
+    Reload,
+
     /// Fly to a node. `changed` marks it as edited.
     Focus {
         id: String,

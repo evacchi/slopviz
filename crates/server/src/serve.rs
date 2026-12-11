@@ -12,6 +12,7 @@ use std::convert::Infallible;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
+use std::time::Duration;
 
 use axum::extract::{Query, State};
 use axum::http::{StatusCode, header};
@@ -21,7 +22,8 @@ use axum::routing::get;
 use axum::{Json, Router};
 use extract::{Graph, IndexSource, Span};
 use tokio::net::TcpListener;
-use tokio::sync::broadcast;
+use tokio::sync::{Notify, broadcast};
+use tokio::time::timeout;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::{Stream, StreamExt};
 use tower_http::services::ServeDir;
@@ -38,6 +40,9 @@ const JSON: &str = "application/json";
 /// Updates a slow viewer may fall behind by before it skips some.
 const BACKLOG: usize = 64;
 
+/// How long edits must pause before a re-index starts.
+const QUIET: Duration = Duration::from_secs(3);
+
 /// Served from the source tree, so viewer edits need no rebuild.
 const WEB_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../web");
 
@@ -47,6 +52,9 @@ struct App {
 
     /// Updates, already serialized.
     updates: broadcast::Sender<String>,
+
+    /// Signalled on every edit: the index no longer matches the code.
+    stale: Notify,
 }
 
 pub(crate) async fn run(repo: PathBuf, source: IndexSource) -> anyhow::Result<()> {
@@ -55,16 +63,21 @@ pub(crate) async fn run(repo: PathBuf, source: IndexSource) -> anyhow::Result<()
     let graph = extract::extract(&repo, source)?;
     let (updates, _) = broadcast::channel(BACKLOG);
 
+    let state = Arc::new(App {
+        repo,
+        graph: RwLock::new(graph),
+        updates,
+        stale: Notify::new(),
+    });
+
+    tokio::spawn(reindex_when_stale(state.clone()));
+
     let app = Router::new()
         .route(GRAPH_ROUTE, get(graph_json))
         .route(SOURCE_ROUTE, get(source_text))
         .route(EVENTS_ROUTE, get(subscribe).post(publish))
         .fallback_service(ServeDir::new(WEB_DIR))
-        .with_state(Arc::new(App {
-            repo,
-            graph: RwLock::new(graph),
-            updates,
-        }));
+        .with_state(state);
 
     // Loopback only: the server exposes the repo's code.
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, PORT));
@@ -74,6 +87,60 @@ pub(crate) async fn run(repo: PathBuf, source: IndexSource) -> anyhow::Result<()
     axum::serve(listener, app).await?;
 
     Ok(())
+}
+
+/// Rebuilds the graph after edits, once they pause.
+///
+/// ```text
+/// touch touch touch ──quiet──► index (slow) ──► swap graph ──► Reload
+///                                  ▲ edits meanwhile queue one more run
+/// ```
+async fn reindex_when_stale(app: Arc<App>) {
+    loop {
+        app.stale.notified().await;
+
+        // An agent edits in bursts: wait for the burst to end.
+        while timeout(QUIET, app.stale.notified()).await.is_ok() {}
+
+        // Mid-edit code may not index; the next edit tries again.
+        let Some(graph) = index(app.repo.clone()).await else {
+            continue;
+        };
+
+        let Ok(mut current) = app.graph.write() else {
+            continue;
+        };
+        *current = graph;
+
+        send(&app, &Update::Reload);
+    }
+}
+
+/// Indexes off the async threads: rust-analyzer runs for a long time.
+/// None, with the cause logged, when the code cannot be indexed.
+async fn index(repo: PathBuf) -> Option<Graph> {
+    let indexing = move || extract::extract(&repo, IndexSource::Generate);
+
+    match tokio::task::spawn_blocking(indexing).await {
+        Ok(Ok(graph)) => Some(graph),
+        Ok(Err(error)) => {
+            eprintln!("re-index failed, keeping the previous graph: {error}");
+            None
+        }
+        Err(error) => {
+            eprintln!("re-index crashed, keeping the previous graph: {error}");
+            None
+        }
+    }
+}
+
+fn send(app: &App, update: &Update) {
+    let Ok(message) = serde_json::to_string(update) else {
+        return;
+    };
+
+    // Fails only when no viewer is open, which is fine.
+    let _ = app.updates.send(message);
 }
 
 async fn graph_json(State(app): State<Arc<App>>) -> Result<impl IntoResponse, StatusCode> {
@@ -107,12 +174,7 @@ async fn publish(State(app): State<Arc<App>>, Json(command): Json<Command>) -> S
     };
 
     for update in updates {
-        let Ok(message) = serde_json::to_string(&update) else {
-            continue;
-        };
-
-        // Fails only when no viewer is open, which is fine.
-        let _ = app.updates.send(message);
+        send(&app, &update);
     }
 
     StatusCode::ACCEPTED
@@ -134,6 +196,9 @@ fn resolve(app: &App, command: Command) -> Option<Vec<Update>> {
 
         Command::Touch { file, lines, say } => {
             let file = relative(&app.repo, &file);
+
+            app.stale.notify_one();
+
             let mut graph = app.graph.write().ok()?;
             let mut updates = Vec::new();
 

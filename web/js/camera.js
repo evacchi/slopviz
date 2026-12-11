@@ -1,6 +1,7 @@
 // Owns pan/zoom. Wraps d3-zoom and adds moves to a given node.
 //
 //   wheel / drag ──► d3-zoom ──► onMove(transform, size)
+//   refresh()              redraw at the current position
 //   jumpTo(node)           instant
 //   flyTo(node, region)    animated: zooms out, pans, zooms back in
 
@@ -80,7 +81,12 @@ export function createCamera(canvas, root, onMove) {
     requestAnimationFrame(frame);
   }
 
-  return { jumpTo, flyTo };
+  // Re-sends the current transform, e.g. after the scene was replaced.
+  function refresh() {
+    onMove(zoomTransform(canvas), size());
+  }
+
+  return { jumpTo, flyTo, refresh };
 }
 
 // A view is [centerX, centerY, width] in world units, as d3 expects.
