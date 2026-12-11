@@ -11,6 +11,10 @@ import { drawCode } from "./code.js";
 import { CODE } from "./layout.js";
 import { el, text } from "./svg.js";
 
+// Classes an agent's updates put on a node.
+const TOUCHED_CLASS = "touched";
+const FLASH_CLASS = "flash";
+
 // SVG group -> the node it draws, to resolve clicks.
 const owners = new WeakMap();
 
@@ -38,12 +42,14 @@ export function createRenderer(viewport, root, loadSource) {
   root.y = 0;
   viewport.append(drawNode(root));
 
+  let view = null;
+
   // Opens and closes containers for the given zoom transform and window.
   function update(transform, width, height) {
     viewport.setAttribute("transform", transform);
     viewport.style.setProperty("--k", transform.k);
 
-    const view = {
+    view = {
       k: transform.k,
       left: -transform.x / transform.k,
       top: -transform.y / transform.k,
@@ -73,7 +79,51 @@ export function createRenderer(viewport, root, loadSource) {
     return owners.get(element.closest(".node")) ?? null;
   }
 
-  return { update, select, nodeAt };
+  // Draws attention to `node`. With `changed`, it and its ancestors stay
+  // tinted, so edits remain visible when zoomed out.
+  function mark(node, { lines, changed }) {
+    if (changed) {
+      for (let touched = node; touched !== null; touched = touched.parent) {
+        touched.touched = true;
+        touched.group?.classList.add(TOUCHED_CLASS);
+      }
+    }
+
+    if (lines !== null) {
+      node.lines = lines;
+    }
+
+    node.flashed = true;
+    restartFlash(node);
+
+    // Redraw its code, so the edited lines show.
+    if (node.open && hasCode(node)) {
+      close(node);
+      visit(root, view, loadSource);
+    }
+  }
+
+  // Redraws everything after the layout changed.
+  function rebuild() {
+    root.group.remove();
+    forget(root);
+    setAbsolute(root, 0, 0, 1);
+    viewport.append(drawNode(root));
+    visit(root, view, loadSource);
+  }
+
+  return { update, select, nodeAt, mark, rebuild };
+}
+
+// Replays the flash animation, even when the node already has it.
+function restartFlash(node) {
+  if (node.group === null || node.group === undefined) {
+    return;
+  }
+
+  node.group.classList.remove(FLASH_CLASS);
+  node.group.getBBox();
+  node.group.classList.add(FLASH_CLASS);
 }
 
 // Absolute positions let visibility checks skip the DOM.
@@ -207,6 +257,16 @@ function drawNode(node) {
 
   if (node.selected) {
     group.classList.add("selected");
+  }
+
+  if (node.touched) {
+    group.classList.add(TOUCHED_CLASS);
+  }
+
+  // Once per flash: the node may first be drawn when the camera arrives.
+  if (node.flashed) {
+    group.classList.add(FLASH_CLASS);
+    node.flashed = false;
   }
 
   owners.set(group, node);

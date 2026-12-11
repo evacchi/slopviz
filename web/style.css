@@ -13,6 +13,8 @@
   --panel: light-dark(#f1f3f5, #1b1e23);
   --hover: light-dark(#e3e7ec, #262b32);
 
+  --changed: light-dark(#f59e0b, #fbbf24);
+
   --syntax-keyword: light-dark(#a626a4, #c678dd);
   --syntax-string: light-dark(#3f8a3e, #98c379);
   --syntax-comment: light-dark(#8e9097, #7f848e);
@@ -156,6 +158,53 @@ main {
 
 .node text.line-number {
   opacity: 0.4;
+}
+
+/* Edited by an agent: stays tinted, and pulses when it happens. */
+.node.touched > rect {
+  stroke: var(--changed);
+  stroke-width: 2px;
+}
+
+.node.flash > rect {
+  animation: flash 0.5s ease-in-out 4 alternate;
+}
+
+.changed-lines {
+  fill: var(--changed);
+  stroke: none;
+  opacity: 0.22;
+  animation: flash-lines 0.5s ease-in-out 4 alternate;
+}
+
+@keyframes flash {
+  to {
+    fill: var(--changed);
+    stroke: var(--changed);
+    stroke-width: 5px;
+  }
+}
+
+@keyframes flash-lines {
+  to { opacity: 0.6; }
+}
+
+#caption {
+  position: absolute;
+  left: 50%;
+  bottom: 28px;
+  transform: translateX(-50%);
+  max-width: 70%;
+  padding: 10px 16px;
+  border-radius: 8px;
+  background: var(--text);
+  color: var(--bg);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+#caption:empty {
+  display: none;
 }
 
 .node.selected > rect {

@@ -3,6 +3,15 @@
 
 const GRAPH_URL = "/graph";
 const SOURCE_URL = "/source";
+const EVENTS_URL = "/events";
+
+// Calls `onUpdate` for every update the server pushes, e.g.
+//   { type: "focus", id: "swim::node", lines: null, say: "…", changed: false }
+export function subscribe(onUpdate) {
+  const stream = new EventSource(EVENTS_URL);
+
+  stream.addEventListener("message", (event) => onUpdate(JSON.parse(event.data)));
+}
 
 export async function fetchGraph() {
   const response = await get(GRAPH_URL);

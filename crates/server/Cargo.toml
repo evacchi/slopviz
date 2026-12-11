@@ -8,5 +8,9 @@ anyhow = "1"
 axum = "0.8"
 clap = { version = "4", features = ["derive"] }
 extract.workspace = true
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
+serde.workspace = true
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
 tower-http = { version = "0.6", features = ["fs"] }
+ureq = { version = "2", features = ["json"] }

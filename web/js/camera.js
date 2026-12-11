@@ -1,8 +1,8 @@
 // Owns pan/zoom. Wraps d3-zoom and adds moves to a given node.
 //
 //   wheel / drag ──► d3-zoom ──► onMove(transform, size)
-//   jumpTo(node)     instant
-//   flyTo(node)      animated: zooms out, pans, zooms back in
+//   jumpTo(node)           instant
+//   flyTo(node, region)    animated: zooms out, pans, zooms back in
 
 import { interpolateZoom } from "https://esm.sh/d3-interpolate@3";
 import { select } from "https://esm.sh/d3-selection@3";
@@ -55,9 +55,10 @@ export function createCamera(canvas, root, onMove) {
     apply(viewOf(node, size()), size());
   }
 
-  function flyTo(node) {
+  // `region` is an optional { y, height } inside the node to center on.
+  function flyTo(node, region = null) {
     const window = size();
-    const path = interpolateZoom(currentView(canvas, window), viewOf(node, window));
+    const path = interpolateZoom(currentView(canvas, window), viewOf(node, window, region));
     const duration = Math.min(path.duration, MAX_FLIGHT_MS);
     const id = ++flight;
     const started = performance.now();
@@ -101,8 +102,9 @@ function toTransform([centerX, centerY, width], window) {
     .scale(k);
 }
 
-// The view that shows `node`: fitted, or its top when it is a long function.
-function viewOf(node, window) {
+// The view that shows `node`: fitted, or part of it when it is a long
+// function: the given region, else its top.
+function viewOf(node, window, region = null) {
   const width = node.width * node.absScale;
   const height = node.height * node.absScale;
   const fit = FIT_RATIO * Math.min(window.width / width, window.height / height);
@@ -111,9 +113,11 @@ function viewOf(node, window) {
 
   const margin = ((1 - FIT_RATIO) / 2) * window.height;
   const overflows = height * k > window.height - 2 * margin;
-  const centerY = overflows
-    ? node.absY + (window.height / 2 - margin) / k
-    : node.absY + height / 2;
+  const centerY = !overflows
+    ? node.absY + height / 2
+    : region !== null
+      ? node.absY + (region.y + region.height / 2) * node.absScale
+      : node.absY + (window.height / 2 - margin) / k;
 
   return [node.absX + width / 2, centerY, window.width / k];
 }

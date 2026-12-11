@@ -3,11 +3,12 @@
 //   fetch ──► tree ──► layout ──► renderer ◄── camera (pan/zoom)
 //                                    ▲
 //   sidebar click, diagram click, ───┘
-//   cmd-click in code, back/forward
+//   cmd-click in code, back/forward,
+//   updates pushed by an agent
 
-import { fetchGraph, fetchSource } from "./api.js";
+import { fetchGraph, fetchSource, subscribe } from "./api.js";
 import { createCamera } from "./camera.js";
-import { layout } from "./layout.js";
+import { layout, lineRegion, resize } from "./layout.js";
 import { createRenderer } from "./render.js";
 import { createSidebar } from "./sidebar.js";
 import { el } from "./svg.js";
@@ -19,6 +20,7 @@ const JUMPING_CLASS = "jumping";
 async function main() {
   const canvas = document.getElementById("canvas");
   const status = document.getElementById("status");
+  const caption = document.getElementById("caption");
   const viewport = el("g", {});
   canvas.append(viewport);
 
@@ -80,6 +82,50 @@ async function main() {
   });
 
   trackJumpKey();
+
+  // Functions moved in their file: re-fit their boxes.
+  async function applySpans(moved) {
+    const leaves = [];
+
+    for (const { id, span, refs } of moved) {
+      const node = nodes.get(id);
+
+      if (node === undefined) {
+        continue;
+      }
+
+      Object.assign(node, { span, refs, source: undefined });
+      leaves.push(node);
+    }
+
+    await resize(leaves);
+    renderer.rebuild();
+  }
+
+  function applyFocus({ id, lines, say, changed }) {
+    const node = nodes.get(id);
+
+    if (node === undefined) {
+      return;
+    }
+
+    const isCode = node.children.length === 0 && node.span !== null;
+    const region = isCode && lines !== null ? lineRegion(node, lines) : null;
+
+    renderer.mark(node, { lines: isCode ? lines : null, changed });
+    show(node);
+    camera.flyTo(node, region);
+    caption.textContent = say ?? "";
+  }
+
+  // One at a time: a focus must wait for the spans update before it.
+  let queue = Promise.resolve();
+
+  subscribe((update) => {
+    queue = queue
+      .then(() => (update.type === "spans" ? applySpans(update.nodes) : applyFocus(update)))
+      .catch((error) => console.error(error));
+  });
 
   // `#swim::node` opens the page focused on that node.
   const start = fromHash(nodes);

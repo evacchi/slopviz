@@ -73,6 +73,42 @@ async function place(node, tick) {
     await place(child, tick);
   }
 
+  await arrange(node);
+  tick();
+}
+
+// Re-fits leaves whose code changed, then every container above them.
+// The rest of the tree keeps its internal layout.
+export async function resize(leaves) {
+  const stale = new Set();
+
+  for (const leaf of leaves) {
+    sizeLeaf(leaf);
+
+    for (let node = leaf.parent; node !== null; node = node.parent) {
+      stale.add(node);
+    }
+  }
+
+  // Deepest first: a container needs its children's new sizes.
+  for (const node of [...stale].sort((a, b) => b.depth - a.depth)) {
+    await arrange(node);
+  }
+}
+
+// Where lines `start..end` of a function sit inside its box.
+export function lineRegion(node, lines) {
+  const first = Math.max(lines.start, node.span.start);
+  const last = Math.min(lines.end, node.span.end);
+
+  return {
+    y: CODE.header + (first - node.span.start) * CODE.lineHeight,
+    height: Math.max(1, last - first + 1) * CODE.lineHeight,
+  };
+}
+
+// Lays out one container, given its children's sizes.
+async function arrange(node) {
   const result = await elk.layout(toElk(node));
   const header = Math.max(MIN_HEADER, result.height * HEADER_RATIO);
   const margin = header * MARGIN_RATIO;
@@ -92,8 +128,6 @@ async function place(node, tick) {
   node.width = contentWidth * node.scale;
   node.height = contentHeight * node.scale;
   node.routes = (result.edges ?? []).flatMap((edge) => toRoutes(edge, margin, header));
-
-  tick();
 }
 
 function sizeLeaf(node) {

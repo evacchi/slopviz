@@ -11,8 +11,9 @@ mod graph;
 mod scip;
 mod source;
 mod symbol;
+mod syntax;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::{env, io, process};
@@ -44,6 +45,9 @@ pub enum Error {
 
     #[error("cannot read source: {0}")]
     SourceRead(io::Error),
+
+    #[error("cannot parse source: {0}")]
+    SourceParse(syn::Error),
 }
 
 /// Where the SCIP index comes from.
@@ -82,6 +86,69 @@ pub fn extract(repo: &Path, source: IndexSource) -> Result<Graph, Error> {
 /// The source text of `span`, for the code view.
 pub fn read_source(repo: &Path, span: &Span) -> Result<String, Error> {
     source::read(repo, span).map_err(Error::SourceRead)
+}
+
+/// Re-reads `file` after an edit and moves its functions to where they
+/// are now. Returns the ids of the nodes that moved.
+///
+/// Functions are matched by name, in order, so the n-th `Foo::new` stays
+/// the n-th `Foo::new`. Added and removed functions wait for a re-index.
+pub fn refresh_file(graph: &mut Graph, repo: &Path, file: &str) -> Result<Vec<String>, Error> {
+    let text = source::read_file(repo, file).map_err(Error::SourceRead)?;
+    let found = syntax::functions(&text, &NON_PRODUCTION).map_err(Error::SourceParse)?;
+
+    let mut by_label: HashMap<String, VecDeque<syntax::Found>> = HashMap::new();
+
+    for function in found {
+        by_label
+            .entry(compact(&function.label))
+            .or_default()
+            .push_back(function);
+    }
+
+    let mut in_file: Vec<&mut Node> = graph
+        .nodes
+        .iter_mut()
+        .filter(|node| node.span.as_ref().is_some_and(|span| span.file == file))
+        .collect();
+    in_file.sort_by_key(|node| node.span.as_ref().map(|span| span.start));
+
+    let mut moved = Vec::new();
+
+    for node in in_file {
+        let Some(span) = node.span.as_mut() else {
+            continue;
+        };
+
+        let Some(now) = by_label.get_mut(&compact(&node.name)).and_then(VecDeque::pop_front) else {
+            continue;
+        };
+
+        let before = span.clone();
+        let shift = i64::from(now.start) - i64::from(span.start);
+
+        span.start = now.start;
+        span.end = now.end;
+        span.cols = source::cols_in(&text, span);
+
+        if *span == before {
+            continue;
+        }
+
+        // Exact for a function that only moved; a best guess for an edited one.
+        for reference in &mut node.refs {
+            reference.line = u32::try_from(i64::from(reference.line) + shift).unwrap_or(0);
+        }
+
+        moved.push(node.id.clone());
+    }
+
+    Ok(moved)
+}
+
+/// Labels from the two parsers differ only in spacing, e.g. `Vec<T, A>`.
+fn compact(label: &str) -> String {
+    label.chars().filter(|c| !c.is_whitespace()).collect()
 }
 
 fn index_path(repo: &Path, source: IndexSource) -> Result<PathBuf, Error> {

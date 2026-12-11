@@ -1,0 +1,53 @@
+//! Messages of the event channel.
+//!
+//! ```text
+//! agent ──Command──► server ──Update──► viewer
+//! ```
+
+use extract::{Reference, Span};
+use serde::{Deserialize, Serialize};
+
+/// What an agent asks the viewer to show.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub(crate) enum Command {
+    /// Look at a node.
+    Focus { id: String, say: Option<String> },
+
+    /// A file was edited, optionally at the given lines.
+    Touch {
+        file: String,
+        lines: Option<Lines>,
+        say: Option<String>,
+    },
+}
+
+/// 1-based inclusive lines.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub(crate) struct Lines {
+    pub(crate) start: u32,
+    pub(crate) end: u32,
+}
+
+/// What the viewer is told, with places already resolved to node ids.
+#[derive(Debug, Serialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub(crate) enum Update {
+    /// Functions moved within their file.
+    Spans { nodes: Vec<Moved> },
+
+    /// Fly to a node. `changed` marks it as edited.
+    Focus {
+        id: String,
+        lines: Option<Lines>,
+        say: Option<String>,
+        changed: bool,
+    },
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct Moved {
+    pub(crate) id: String,
+    pub(crate) span: Span,
+    pub(crate) refs: Vec<Reference>,
+}

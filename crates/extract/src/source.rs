@@ -38,9 +38,18 @@ fn line_widths(repo: &Path, file: &str) -> Vec<u32> {
         return Vec::new();
     };
 
+    widths(&text)
+}
+
+fn widths(text: &str) -> Vec<u32> {
     text.lines()
         .map(|line| u32::try_from(line.chars().count()).unwrap_or(u32::MAX))
         .collect()
+}
+
+/// Width of the widest line of `span` within `text`.
+pub(crate) fn cols_in(text: &str, span: &Span) -> u32 {
+    line_range(&widths(text), span).iter().copied().max().unwrap_or(0)
 }
 
 /// The text of `span`, without the trailing newline.
@@ -59,7 +68,7 @@ fn line_range<'a, T>(lines: &'a [T], span: &Span) -> &'a [T] {
     &lines[start..end]
 }
 
-fn read_file(repo: &Path, file: &str) -> io::Result<String> {
+pub(crate) fn read_file(repo: &Path, file: &str) -> io::Result<String> {
     // Refuse `..` and absolute paths: the file must stay inside the repo.
     let inside = Path::new(file)
         .components()

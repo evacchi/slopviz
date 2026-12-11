@@ -5,12 +5,16 @@
 //   191      Self::with_capacity(id, MAX)
 //                  └─ data-target="swim::node::…with_capacity()."
 
-import { CODE } from "./layout.js";
+import { CODE, lineRegion } from "./layout.js";
 import { el, text } from "./svg.js";
 import { tokenize } from "./syntax.js";
 
 export function drawCode(parent, node, source) {
   const refs = refsByLine(node.refs ?? []);
+
+  if (node.lines !== undefined) {
+    parent.append(drawChanged(node));
+  }
 
   for (const [i, tokens] of tokenize(source).entries()) {
     const line = node.span.start + i;
@@ -29,6 +33,13 @@ export function drawCode(parent, node, source) {
     parent.append(text(number, { class: "line-number", x: CODE.padding, y }));
     parent.append(row);
   }
+}
+
+// A band behind the lines an agent just edited.
+function drawChanged(node) {
+  const { y, height } = lineRegion(node, node.lines);
+
+  return el("rect", { class: "changed-lines", x: 0, y, width: node.width, height });
 }
 
 // Line -> its refs, sorted by column.

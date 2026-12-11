@@ -1,39 +1,33 @@
-//! `viz serve <repo>`: extracts the graph once, then serves it with the viewer.
+//! `viz`: a zoomable view of a Rust workspace, and a remote for it.
 //!
 //! ```text
-//! GET /graph                       nodes + edges (JSON)
-//! GET /source?file=&start=&end=    source lines of a span (text)
-//! GET /*                           viewer files from web/
+//! viz serve <repo>          start the viewer
+//! viz focus <id>            fly the viewer to a node
+//! viz touch <file>          report an edit; the viewer follows it
+//! viz hook                  same, from a Claude Code hook payload
 //! ```
 
-use std::net::{Ipv4Addr, SocketAddr};
+mod client;
+mod events;
+mod serve;
+
 use std::path::PathBuf;
-use std::sync::Arc;
 
-use axum::extract::{Query, State};
-use axum::http::StatusCode;
-use axum::routing::get;
-use axum::{Json, Router};
 use clap::{Parser, Subcommand};
-use extract::{Graph, IndexSource, Span};
-use tokio::net::TcpListener;
-use tower_http::services::ServeDir;
+use extract::IndexSource;
 
-const PORT: u16 = 7878;
-const GRAPH_ROUTE: &str = "/graph";
-const SOURCE_ROUTE: &str = "/source";
+use events::{Command, Lines};
 
-/// Served from the source tree, so viewer edits need no rebuild.
-const WEB_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../web");
+const LINES_SEPARATOR: char = '-';
 
 #[derive(Parser)]
 struct Cli {
     #[command(subcommand)]
-    command: Command,
+    action: Action,
 }
 
 #[derive(Subcommand)]
-enum Command {
+enum Action {
     /// Serve the viewer for a Rust workspace.
     Serve {
         repo: PathBuf,
@@ -42,46 +36,64 @@ enum Command {
         #[arg(long)]
         index: Option<PathBuf>,
     },
+
+    /// Fly the viewer to a node, e.g. `swim::node`.
+    Focus {
+        id: String,
+
+        /// Caption to show.
+        #[arg(long)]
+        say: Option<String>,
+    },
+
+    /// Report an edited file; the viewer flies to it and marks it.
+    Touch {
+        file: String,
+
+        /// Edited lines, e.g. `10-20` or `10`.
+        #[arg(long, value_parser = parse_lines)]
+        lines: Option<Lines>,
+
+        /// Caption to show.
+        #[arg(long)]
+        say: Option<String>,
+    },
+
+    /// Report the edit of a Claude Code PostToolUse payload on stdin.
+    Hook,
 }
 
-struct App {
-    repo: PathBuf,
-    graph: Arc<Graph>,
+fn main() -> anyhow::Result<()> {
+    match Cli::parse().action {
+        Action::Serve { repo, index } => {
+            let source = match index {
+                Some(path) => IndexSource::File(path),
+                None => IndexSource::Generate,
+            };
+
+            tokio::runtime::Runtime::new()?.block_on(serve::run(repo, source))
+        }
+
+        Action::Focus { id, say } => client::send(&Command::Focus { id, say }),
+
+        Action::Touch { file, lines, say } => client::send(&Command::Touch { file, lines, say }),
+
+        Action::Hook => {
+            // A hook must never fail the agent's edit, e.g. when no server runs.
+            let _ = client::send_hook();
+
+            Ok(())
+        }
+    }
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    let Command::Serve { repo, index } = Cli::parse().command;
+/// Parses `10-20` or `10`.
+fn parse_lines(text: &str) -> Result<Lines, String> {
+    let (start, end) = text.split_once(LINES_SEPARATOR).unwrap_or((text, text));
+    let parse = |part: &str| part.trim().parse::<u32>().map_err(|error| error.to_string());
 
-    let source = match index {
-        Some(path) => IndexSource::File(path),
-        None => IndexSource::Generate,
-    };
-    let graph = Arc::new(extract::extract(&repo, source)?);
-
-    let app = Router::new()
-        .route(GRAPH_ROUTE, get(graph_json))
-        .route(SOURCE_ROUTE, get(source_text))
-        .fallback_service(ServeDir::new(WEB_DIR))
-        .with_state(Arc::new(App { repo, graph }));
-
-    // Loopback only: the server exposes the repo's code.
-    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, PORT));
-    let listener = TcpListener::bind(addr).await?;
-
-    println!("http://{addr}");
-    axum::serve(listener, app).await?;
-
-    Ok(())
-}
-
-async fn graph_json(State(app): State<Arc<App>>) -> Json<Arc<Graph>> {
-    Json(app.graph.clone())
-}
-
-async fn source_text(
-    State(app): State<Arc<App>>,
-    Query(span): Query<Span>,
-) -> Result<String, StatusCode> {
-    extract::read_source(&app.repo, &span).map_err(|_| StatusCode::NOT_FOUND)
+    Ok(Lines {
+        start: parse(start)?,
+        end: parse(end)?,
+    })
 }

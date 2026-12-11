@@ -9,3 +9,6 @@ serde.workspace = true
 thiserror = "2"
 protobuf = "3"
 scip = "0.5"
+proc-macro2 = { version = "1", features = ["span-locations"] }
+quote = "1"
+syn = { version = "2", features = ["full", "visit"] }

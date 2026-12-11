@@ -25,6 +25,36 @@ pub struct Graph {
     pub edges: Vec<Edge>,
 }
 
+impl Graph {
+    pub fn node(&self, id: &str) -> Option<&Node> {
+        self.nodes.iter().find(|node| node.id == id)
+    }
+
+    /// The node to look at for a place in a file.
+    ///
+    /// With lines: the function sharing the most lines with them.
+    /// Without, or when no function matches: what contains the file's functions.
+    pub fn locate(&self, file: &str, lines: Option<(u32, u32)>) -> Option<&Node> {
+        let in_file = || {
+            self.nodes
+                .iter()
+                .filter(move |node| node.span.as_ref().is_some_and(|span| span.file == file))
+        };
+
+        let hit = lines.and_then(|lines| {
+            in_file()
+                .filter(|node| node.span.as_ref().is_some_and(|span| span.overlap(lines) > 0))
+                .max_by_key(|node| node.span.as_ref().map(|span| span.overlap(lines)))
+        });
+
+        if hit.is_some() {
+            return hit;
+        }
+
+        self.node(in_file().next()?.parent.as_deref()?)
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct Node {
     /// Stable across revisions, so two graphs of the same repo line up.
@@ -39,8 +69,18 @@ pub struct Node {
     pub refs: Vec<Reference>,
 }
 
+impl Span {
+    /// How many lines the span shares with `start..=end`.
+    fn overlap(&self, (start, end): (u32, u32)) -> u32 {
+        let first = self.start.max(start);
+        let last = self.end.min(end);
+
+        (last + 1).saturating_sub(first)
+    }
+}
+
 /// A jump target inside a node's code, e.g. the `bar` in `foo.bar()`.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Reference {
     /// 1-based line in the file.
     pub line: u32,
@@ -54,7 +94,7 @@ pub struct Reference {
 }
 
 /// Where a node lives in the source. Lines are 1-based and inclusive.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Span {
     /// Relative to the repo root.
     pub file: String,
