@@ -5,9 +5,13 @@
 //   jumpTo(node)           instant
 //   flyTo(node, region)    animated: zooms out, pans, zooms back in
 
-import { interpolateZoom } from "https://esm.sh/d3-interpolate@3";
-import { select } from "https://esm.sh/d3-selection@3";
-import { zoom, zoomIdentity, zoomTransform } from "https://esm.sh/d3-zoom@3";
+import {
+  interpolateZoom,
+  select,
+  zoom,
+  zoomIdentity,
+  zoomTransform,
+} from "../vendor/d3.js";
 
 // How far out one can zoom, relative to the whole tree fitting.
 const MIN_ZOOM_OUT = 0.5;

@@ -10,7 +10,7 @@
 // Every node ends with x/y relative to its parent, plus width/height.
 // Containers also get `scale`, the factor their content is drawn at.
 
-import ELK from "https://esm.sh/elkjs@0.9.3/lib/elk.bundled.js";
+import ELK from "../vendor/elk.js";
 
 const CHAR_WIDTH = 8;
 const LEAF_PADDING = 28;

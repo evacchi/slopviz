@@ -3,8 +3,7 @@
 //
 //   "let x = 1;"  ──►  [[{ text: "let", kind: "hljs-keyword" }, …]]
 
-import hljs from "https://esm.sh/highlight.js@11.10.0/lib/core";
-import rust from "https://esm.sh/highlight.js@11.10.0/lib/languages/rust";
+import hljs, { rust } from "../vendor/highlight.js";
 
 const LANGUAGE = "rust";
 
