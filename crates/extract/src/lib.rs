@@ -1,52 +1,249 @@
 //! Extracts a zoomable code graph from a Rust workspace.
 //!
 //! ```text
-//! cargo metadata ──► cargo ──► Graph
+//! cargo metadata ─────► cargo ─┐
+//!                              ├─► Graph
+//! rust-analyzer scip ─► scip ──┘
 //! ```
 
 mod cargo;
 mod graph;
+mod scip;
+mod symbol;
 
-use std::path::Path;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::process::ExitStatus;
+use std::{env, io, process};
 
-pub use graph::{Edge, EdgeKind, Graph, Node, NodeKind};
+pub use graph::{Edge, EdgeKind, Graph, Node, NodeKind, Span};
 
-use graph::ROOT_ID;
+use graph::{ID_SEPARATOR, ROOT_ID};
+
+/// Directories and modules holding code that is not part of the design.
+const NON_PRODUCTION: [&str; 3] = ["tests", "benches", "examples"];
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("cargo metadata failed: {0}")]
     Cargo(#[from] cargo_metadata::Error),
+
+    #[error("cannot run rust-analyzer: {0}")]
+    AnalyzerSpawn(io::Error),
+
+    #[error("rust-analyzer scip failed: {0}")]
+    AnalyzerFailed(ExitStatus),
+
+    #[error("cannot read index: {0}")]
+    IndexRead(io::Error),
+
+    #[error("cannot parse index: {0}")]
+    IndexParse(protobuf::Error),
+}
+
+/// Where the SCIP index comes from.
+pub enum IndexSource {
+    /// Run rust-analyzer on the repo. Slow: about 35s for 250 files.
+    Generate,
+
+    /// Reuse an index written by an earlier run.
+    File(PathBuf),
 }
 
 /// Builds the graph for the workspace rooted at `repo`.
-pub fn extract(repo: &Path) -> Result<Graph, Error> {
+pub fn extract(repo: &Path, source: IndexSource) -> Result<Graph, Error> {
     let workspace = cargo::load(repo)?;
+    let index = scip::load(&index_path(repo, source)?)?;
 
-    let mut nodes = vec![Node {
-        id: ROOT_ID.to_string(),
-        kind: NodeKind::Workspace,
-        name: workspace.name,
-        parent: None,
-    }];
-    let mut edges = Vec::new();
+    let mut graph = Graph {
+        nodes: vec![Node {
+            id: ROOT_ID.to_string(),
+            kind: NodeKind::Workspace,
+            name: workspace.name,
+            parent: None,
+            span: None,
+        }],
+        edges: Vec::new(),
+    };
 
-    for krate in workspace.crates {
+    add_crates(&mut graph, workspace.crates);
+    add_code(&mut graph, index);
+    group_loose(&mut graph);
+
+    Ok(graph)
+}
+
+fn index_path(repo: &Path, source: IndexSource) -> Result<PathBuf, Error> {
+    if let IndexSource::File(path) = source {
+        return Ok(path);
+    }
+
+    let path = env::temp_dir().join(format!("viz-{}.scip", process::id()));
+
+    eprintln!("indexing into {} (reuse it with --index)", path.display());
+    scip::generate(repo, &path)?;
+
+    Ok(path)
+}
+
+fn add_crates(graph: &mut Graph, crates: Vec<cargo::Crate>) {
+    for krate in crates {
         for dep in krate.deps {
-            edges.push(Edge {
+            graph.edges.push(Edge {
                 from: krate.name.clone(),
                 to: dep,
                 kind: EdgeKind::Depends,
             });
         }
 
-        nodes.push(Node {
+        graph.nodes.push(Node {
             id: krate.name.clone(),
             kind: NodeKind::Crate,
             name: krate.name,
             parent: Some(ROOT_ID.to_string()),
+            span: None,
         });
     }
+}
 
-    Ok(Graph { nodes, edges })
+/// Hangs modules and functions under the crates, then links the calls.
+fn add_code(graph: &mut Graph, index: scip::Index) {
+    // Seeded with the crates: third-party functions have no parent here.
+    let mut containers: HashSet<String> = graph.nodes.iter().map(|n| n.id.clone()).collect();
+    let mut ids: HashMap<String, String> = HashMap::new();
+
+    for function in index.functions {
+        let Some(path) = symbol::parse(&function.symbol) else {
+            continue;
+        };
+
+        if !containers.contains(&path.krate) || is_non_production(&path, &function.span) {
+            continue;
+        }
+
+        let parent = add_modules(graph, &mut containers, &path);
+        let id = join(&parent, &path.item);
+
+        graph.nodes.push(Node {
+            id: id.clone(),
+            kind: NodeKind::Function,
+            name: label(&path.item, &function.name),
+            parent: Some(parent),
+            span: Some(function.span),
+        });
+        ids.insert(function.symbol, id);
+    }
+
+    for call in index.calls {
+        let (Some(from), Some(to)) = (ids.get(&call.caller), ids.get(&call.callee)) else {
+            continue;
+        };
+
+        graph.edges.push(Edge {
+            from: from.clone(),
+            to: to.clone(),
+            kind: EdgeKind::Calls,
+        });
+    }
+}
+
+/// Adds the missing modules on the way to `path`. Returns the innermost id.
+///
+/// e.g. `swim` + `[a, b]` adds `swim::a`, `swim::a::b` and returns the latter.
+fn add_modules(graph: &mut Graph, containers: &mut HashSet<String>, path: &symbol::Path) -> String {
+    let mut parent = path.krate.clone();
+
+    for module in &path.modules {
+        let id = join(&parent, module);
+
+        if containers.insert(id.clone()) {
+            graph.nodes.push(Node {
+                id: id.clone(),
+                kind: NodeKind::Module,
+                name: module.clone(),
+                parent: Some(parent),
+                span: None,
+            });
+        }
+
+        parent = id;
+    }
+
+    parent
+}
+
+/// Moves functions that sit next to modules into one node per file,
+/// so a container holds either modules or functions, never a mix.
+///
+/// ```text
+/// operator                 operator
+/// ├── cli            ──►   ├── cli
+/// ├── main()               └── main.rs
+/// └── run()                    ├── main()
+///                              └── run()
+/// ```
+fn group_loose(graph: &mut Graph) {
+    let mut mixed: HashSet<String> = HashSet::new();
+
+    for node in &graph.nodes {
+        match (&node.kind, &node.parent) {
+            // A crate root always counts: its files are separate targets.
+            (NodeKind::Crate, _) => mixed.insert(node.id.clone()),
+            (NodeKind::Module, Some(parent)) => mixed.insert(parent.clone()),
+            _ => continue,
+        };
+    }
+
+    // Ordered, so the graph is the same on every run.
+    let mut files: BTreeMap<String, Node> = BTreeMap::new();
+
+    for node in &mut graph.nodes {
+        let (NodeKind::Function, Some(parent), Some(span)) = (&node.kind, &node.parent, &node.span)
+        else {
+            continue;
+        };
+
+        if !mixed.contains(parent) {
+            continue;
+        }
+
+        let Some(name) = Path::new(&span.file).file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+
+        let id = join(parent, name);
+
+        files.entry(id.clone()).or_insert_with(|| Node {
+            id: id.clone(),
+            kind: NodeKind::File,
+            name: name.to_string(),
+            parent: Some(parent.clone()),
+            span: None,
+        });
+        node.parent = Some(id);
+    }
+
+    graph.nodes.extend(files.into_values());
+}
+
+fn is_non_production(path: &symbol::Path, span: &Span) -> bool {
+    let in_module = path.modules.iter().any(|m| NON_PRODUCTION.contains(&m.as_str()));
+    let in_dir = Path::new(&span.file)
+        .components()
+        .filter_map(|component| component.as_os_str().to_str())
+        .any(|dir| NON_PRODUCTION.contains(&dir));
+
+    in_module || in_dir
+}
+
+/// e.g. `SwimNode::new` for a method, `grid_config` for a free function.
+fn label(item: &str, name: &str) -> String {
+    match symbol::owner(item) {
+        Some(owner) => join(owner, name),
+        None => name.to_string(),
+    }
+}
+
+fn join(parent: &str, child: &str) -> String {
+    format!("{parent}{ID_SEPARATOR}{child}")
 }

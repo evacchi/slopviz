@@ -7,3 +7,5 @@ edition.workspace = true
 cargo_metadata = "0.23"
 serde.workspace = true
 thiserror = "2"
+protobuf = "3"
+scip = "0.5"

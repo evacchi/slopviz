@@ -13,7 +13,7 @@ use axum::extract::State;
 use axum::routing::get;
 use axum::{Json, Router};
 use clap::{Parser, Subcommand};
-use extract::Graph;
+use extract::{Graph, IndexSource};
 use tokio::net::TcpListener;
 use tower_http::services::ServeDir;
 
@@ -32,14 +32,24 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Serve the viewer for a Rust workspace.
-    Serve { repo: PathBuf },
+    Serve {
+        repo: PathBuf,
+
+        /// Reuse a SCIP index instead of running rust-analyzer.
+        #[arg(long)]
+        index: Option<PathBuf>,
+    },
 }
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let Command::Serve { repo } = Cli::parse().command;
+    let Command::Serve { repo, index } = Cli::parse().command;
 
-    let graph = Arc::new(extract::extract(&repo)?);
+    let source = match index {
+        Some(path) => IndexSource::File(path),
+        None => IndexSource::Generate,
+    };
+    let graph = Arc::new(extract::extract(&repo, source)?);
 
     let app = Router::new()
         .route(GRAPH_ROUTE, get(graph_json))

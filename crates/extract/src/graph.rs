@@ -3,15 +3,21 @@
 //! Nodes form a tree through `parent`; edges cross it.
 //!
 //! ```text
-//! .                 workspace
-//! ├── swim          crate ──depends──► crdt
-//! └── crdt          crate
+//! .                       workspace
+//! ├── swim                crate ──depends──► crdt
+//! │   ├── swim::lib.rs    file: functions written next to submodules
+//! │   └── swim::node      module
+//! │       └── …::new().   function ──calls──► …
+//! └── crdt                crate
 //! ```
 
 use serde::Serialize;
 
 /// Id of the tree root. Not a valid crate name, so it cannot collide.
 pub(crate) const ROOT_ID: &str = ".";
+
+/// Joins the segments of an id, e.g. `swim::node`.
+pub(crate) const ID_SEPARATOR: &str = "::";
 
 #[derive(Debug, Serialize)]
 pub struct Graph {
@@ -21,10 +27,21 @@ pub struct Graph {
 
 #[derive(Debug, Serialize)]
 pub struct Node {
+    /// Stable across revisions, so two graphs of the same repo line up.
     pub id: String,
     pub kind: NodeKind,
     pub name: String,
     pub parent: Option<String>,
+    pub span: Option<Span>,
+}
+
+/// Where a node lives in the source. Lines are 1-based and inclusive.
+#[derive(Debug, Clone, Serialize)]
+pub struct Span {
+    /// Relative to the repo root.
+    pub file: String,
+    pub start: u32,
+    pub end: u32,
 }
 
 #[derive(Debug, Serialize)]
@@ -32,6 +49,9 @@ pub struct Node {
 pub enum NodeKind {
     Workspace,
     Crate,
+    Module,
+    File,
+    Function,
 }
 
 #[derive(Debug, Serialize)]
@@ -45,4 +65,5 @@ pub struct Edge {
 #[serde(rename_all = "lowercase")]
 pub enum EdgeKind {
     Depends,
+    Calls,
 }

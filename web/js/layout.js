@@ -1,6 +1,14 @@
-// Turns the flat graph into a positioned tree, using ELK.
+// Positions the whole tree once, bottom-up, so zooming never moves a box.
 //
-//   { nodes, edges }  ──►  { id, x, y, width, height, children, edges }
+//   1. size the leaves from their labels
+//   2. lay out each container's children with ELK
+//   3. shrink the result into a box of comparable size, one level up
+//
+// Step 3 keeps a 300-function module and a 3-function one both readable
+// as siblings; the big one just needs more zoom to open.
+//
+// Every node ends with x/y relative to its parent, plus width/height.
+// Containers also get `scale`, the factor their content is drawn at.
 
 import ELK from "https://esm.sh/elkjs@0.9.3/lib/elk.bundled.js";
 
@@ -8,62 +16,112 @@ const CHAR_WIDTH = 8;
 const LEAF_PADDING = 28;
 const LEAF_HEIGHT = 36;
 
-// Top padding leaves room for the container's own label.
-const CONTAINER_PADDING = "[top=44,left=24,bottom=24,right=24]";
+// A container's header and margins grow with its content,
+// so its label stays readable from the zoom level where it opens.
+const HEADER_RATIO = 0.07;
+const MIN_HEADER = 30;
+const MARGIN_RATIO = 0.4;
 
-const ROOT_OPTIONS = {
-  "elk.algorithm": "layered",
-  "elk.direction": "DOWN",
-  "elk.layered.spacing.nodeNodeBetweenLayers": "56",
-  "elk.spacing.nodeNode": "28",
-};
+// Boxes larger than BOX_SIZE are pulled toward it.
+// COMPRESSION: 0 keeps true sizes, 1 makes every container the same size.
+const BOX_SIZE = 400;
+const COMPRESSION = 0.8;
 
-export async function layout(graph) {
-  const root = graph.nodes.find((node) => node.parent === null);
-  const tree = toElk(root, childrenByParent(graph.nodes));
+// Gaps are relative to the children, which differ by orders of magnitude.
+const NODE_GAP = 0.5;
+const LAYER_GAP = 1.2;
+const EDGE_GAP = 0.25;
 
-  tree.layoutOptions = { ...tree.layoutOptions, ...ROOT_OPTIONS };
-  tree.edges = graph.edges.map(toElkEdge);
+const elk = new ELK();
 
-  return new ELK().layout(tree);
+export async function layout(root, onProgress) {
+  const total = countContainers(root);
+  let done = 0;
+
+  await place(root, () => onProgress(++done, total));
+
+  return root;
 }
 
-// e.g. { ".": [swim, crdt] }
-function childrenByParent(nodes) {
-  const index = new Map();
-
-  for (const node of nodes) {
-    if (node.parent === null) {
-      continue;
-    }
-
-    if (!index.has(node.parent)) {
-      index.set(node.parent, []);
-    }
-
-    index.get(node.parent).push(node);
+function countContainers(node) {
+  if (node.children.length === 0) {
+    return 0;
   }
 
-  return index;
+  return 1 + node.children.reduce((sum, child) => sum + countContainers(child), 0);
 }
 
-function toElk(node, index) {
-  const children = index.get(node.id) ?? [];
-  const base = { id: node.id, name: node.name, kind: node.kind };
-
-  if (children.length === 0) {
-    const width = node.name.length * CHAR_WIDTH + LEAF_PADDING;
-
-    return { ...base, width, height: LEAF_HEIGHT };
+async function place(node, tick) {
+  if (node.children.length === 0) {
+    node.width = node.name.length * CHAR_WIDTH + LEAF_PADDING;
+    node.height = LEAF_HEIGHT;
+    return;
   }
+
+  for (const child of node.children) {
+    await place(child, tick);
+  }
+
+  const result = await elk.layout(toElk(node));
+  const header = Math.max(MIN_HEADER, result.height * HEADER_RATIO);
+  const margin = header * MARGIN_RATIO;
+  const byId = new Map(result.children.map((child) => [child.id, child]));
+
+  for (const child of node.children) {
+    child.x = byId.get(child.id).x + margin;
+    child.y = byId.get(child.id).y + header;
+  }
+
+  const contentWidth = result.width + 2 * margin;
+  const contentHeight = result.height + header + margin;
+  const largest = Math.max(contentWidth, contentHeight);
+
+  node.scale = Math.min(1, (BOX_SIZE / largest) ** COMPRESSION);
+  node.header = header;
+  node.width = contentWidth * node.scale;
+  node.height = contentHeight * node.scale;
+  node.routes = (result.edges ?? []).flatMap((edge) => toRoutes(edge, margin, header));
+
+  tick();
+}
+
+function toElk(node) {
+  const unit = median(node.children.map((child) => child.height));
 
   return {
-    ...base,
-    layoutOptions: { "elk.padding": CONTAINER_PADDING },
-    children: children.map((child) => toElk(child, index)),
+    id: node.id,
+    layoutOptions: {
+      "elk.algorithm": "layered",
+      "elk.direction": "DOWN",
+      "elk.padding": "[top=0,left=0,bottom=0,right=0]",
+      "elk.spacing.nodeNode": String(unit * NODE_GAP),
+      "elk.spacing.componentComponent": String(unit * NODE_GAP),
+      "elk.layered.spacing.nodeNodeBetweenLayers": String(unit * LAYER_GAP),
+      "elk.spacing.edgeNode": String(unit * EDGE_GAP),
+      "elk.spacing.edgeEdge": String(unit * EDGE_GAP),
+      "elk.layered.spacing.edgeNodeBetweenLayers": String(unit * EDGE_GAP),
+      "elk.layered.spacing.edgeEdgeBetweenLayers": String(unit * EDGE_GAP),
+    },
+    children: node.children.map(({ id, width, height }) => ({ id, width, height })),
+    edges: node.edges.map((edge, i) => ({
+      id: `${node.id}#${i}`,
+      sources: [edge.from],
+      targets: [edge.to],
+    })),
   };
 }
 
-function toElkEdge(edge, i) {
-  return { id: `e${i}`, sources: [edge.from], targets: [edge.to] };
+function median(values) {
+  const sorted = [...values].sort((a, b) => a - b);
+
+  return sorted[Math.floor(sorted.length / 2)];
+}
+
+// One polyline per edge section, shifted into the container's frame.
+function toRoutes(edge, dx, dy) {
+  return (edge.sections ?? []).map((section) =>
+    [section.startPoint, ...(section.bendPoints ?? []), section.endPoint].map(
+      (point) => ({ x: point.x + dx, y: point.y + dy }),
+    ),
+  );
 }
