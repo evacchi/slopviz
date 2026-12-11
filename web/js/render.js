@@ -1,15 +1,21 @@
 // Level-of-detail renderer. The layout is fixed; zooming only decides
-// which containers are open, i.e. have their children in the DOM.
+// which nodes are open, i.e. have their content in the DOM.
+// A container's content is its children; a function's is its code.
 //
 //   closed:  ┌─────────┐      open:  ┌ swim ───────┐
 //            │  swim   │             │ ┌──┐  ┌──┐  │
 //            └─────────┘             │ └──┘─►└──┘  │
 //                                    └─────────────┘
 
+import { CODE } from "./layout.js";
+
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 // A container opens once it is this big on screen (sqrt of its area, px).
 const OPEN_PX = 420;
+
+// A function shows its code once a line is this tall on screen, in px.
+const CODE_LINE_PX = 7;
 
 // Label sizing, relative to the box. Monospace glyphs are ~0.6em wide.
 const GLYPH_RATIO = 0.6;
@@ -22,7 +28,8 @@ const MAX_CORNER = 6;
 // Arrowhead, in screen px, pointing at the origin along +x.
 const HEAD_PATH = "M 0 0 L -7 -3 L -7 3 z";
 
-export function createRenderer(viewport, root) {
+// `loadSource(span)` resolves to the text of a function's body.
+export function createRenderer(viewport, root, loadSource) {
   setAbsolute(root, 0, 0, 1);
   root.x = 0;
   root.y = 0;
@@ -41,7 +48,7 @@ export function createRenderer(viewport, root) {
       bottom: (height - transform.y) / transform.k,
     };
 
-    visit(root, view);
+    visit(root, view, loadSource);
   }
 
   return { update };
@@ -61,15 +68,11 @@ function setAbsolute(node, x, y, scale) {
   }
 }
 
-function visit(node, view) {
-  if (node.children.length === 0) {
-    return;
-  }
-
-  const wanted = isVisible(node, view) && screenSize(node, view) >= OPEN_PX;
+function visit(node, view, loadSource) {
+  const wanted = isVisible(node, view) && isLargeEnough(node, view);
 
   if (wanted && !node.open) {
-    open(node);
+    open(node, loadSource);
   }
 
   if (!wanted && node.open) {
@@ -81,8 +84,24 @@ function visit(node, view) {
   }
 
   for (const child of node.children) {
-    visit(child, view);
+    visit(child, view, loadSource);
   }
+}
+
+function isLargeEnough(node, view) {
+  if (node.children.length > 0) {
+    return screenSize(node, view) >= OPEN_PX;
+  }
+
+  if (hasCode(node)) {
+    return CODE.lineHeight * node.absScale * view.k >= CODE_LINE_PX;
+  }
+
+  return false;
+}
+
+function hasCode(node) {
+  return node.children.length === 0 && node.span !== null;
 }
 
 function isVisible(node, view) {
@@ -98,11 +117,12 @@ function screenSize(node, view) {
   return Math.sqrt(node.width * node.height) * node.absScale * view.k;
 }
 
-function open(node) {
-  const content = el("g", { class: "content", transform: `scale(${node.scale})` });
-  content.style.setProperty("--s", node.absScale * node.scale);
+function open(node, loadSource) {
+  const scale = node.scale ?? 1;
+  const content = el("g", { class: "content", transform: `scale(${scale})` });
+  content.style.setProperty("--s", node.absScale * scale);
 
-  for (const route of node.routes) {
+  for (const route of node.routes ?? []) {
     drawRoute(content, route);
   }
 
@@ -114,6 +134,11 @@ function open(node) {
   node.group.classList.add("open");
   node.content = content;
   node.open = true;
+
+  // After `node.content` is set: showCode compares against it.
+  if (hasCode(node)) {
+    showCode(node, content, loadSource);
+  }
 }
 
 function close(node) {
@@ -133,6 +158,31 @@ function forget(node) {
   }
 }
 
+// Fetches the code once, then draws it if the node is still open.
+async function showCode(node, content, loadSource) {
+  node.source ??= await loadSource(node.span);
+
+  if (node.content !== content) {
+    return;
+  }
+
+  const lines = node.source.split("\n");
+
+  for (const [i, line] of lines.entries()) {
+    const y = CODE.header + (i + 0.5) * CODE.lineHeight;
+    const number = String(node.span.start + i).padStart(CODE.gutter - 2);
+
+    content.append(text(number, { class: "line-number", x: CODE.padding, y }));
+    content.append(
+      text(line, {
+        class: "code",
+        x: CODE.padding + CODE.gutter * CODE.charWidth,
+        y,
+      }),
+    );
+  }
+}
+
 function drawNode(node) {
   const group = el("g", {
     class: `node ${node.kind}`,
@@ -143,7 +193,7 @@ function drawNode(node) {
   group.append(el("rect", { width: node.width, height: node.height, rx: corner }));
   group.append(drawTitle(node));
 
-  if (node.children.length > 0) {
+  if (node.header !== undefined) {
     group.append(drawHeader(node));
   }
 
@@ -169,7 +219,7 @@ function drawTitle(node) {
 
 // The top-left label of an open container.
 function drawHeader(node) {
-  const header = node.header * node.scale;
+  const header = node.header * (node.scale ?? 1);
   const fontSize = Math.min(
     header * HEADER_FONT_RATIO,
     fitWidth(node.name, node.width * TITLE_WIDTH_RATIO),

@@ -70,6 +70,17 @@ html, body {
   opacity: 0.75;
 }
 
+/* Line metrics must match CODE in layout.js. */
+.node text.code,
+.node text.line-number {
+  font-size: 13px;
+  white-space: pre;
+}
+
+.node text.line-number {
+  opacity: 0.4;
+}
+
 .edge {
   fill: none;
   stroke: var(--edge);

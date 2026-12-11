@@ -9,6 +9,7 @@
 mod cargo;
 mod graph;
 mod scip;
+mod source;
 mod symbol;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -19,6 +20,7 @@ use std::{env, io, process};
 pub use graph::{Edge, EdgeKind, Graph, Node, NodeKind, Span};
 
 use graph::{ID_SEPARATOR, ROOT_ID};
+use source::Sources;
 
 /// Directories and modules holding code that is not part of the design.
 const NON_PRODUCTION: [&str; 3] = ["tests", "benches", "examples"];
@@ -39,6 +41,9 @@ pub enum Error {
 
     #[error("cannot parse index: {0}")]
     IndexParse(protobuf::Error),
+
+    #[error("cannot read source: {0}")]
+    SourceRead(io::Error),
 }
 
 /// Where the SCIP index comes from.
@@ -67,10 +72,15 @@ pub fn extract(repo: &Path, source: IndexSource) -> Result<Graph, Error> {
     };
 
     add_crates(&mut graph, workspace.crates);
-    add_code(&mut graph, index);
+    add_code(&mut graph, index, &mut Sources::new(repo));
     group_loose(&mut graph);
 
     Ok(graph)
+}
+
+/// The source text of `span`, for the code view.
+pub fn read_source(repo: &Path, span: &Span) -> Result<String, Error> {
+    source::read(repo, span).map_err(Error::SourceRead)
 }
 
 fn index_path(repo: &Path, source: IndexSource) -> Result<PathBuf, Error> {
@@ -107,7 +117,7 @@ fn add_crates(graph: &mut Graph, crates: Vec<cargo::Crate>) {
 }
 
 /// Hangs modules and functions under the crates, then links the calls.
-fn add_code(graph: &mut Graph, index: scip::Index) {
+fn add_code(graph: &mut Graph, index: scip::Index, sources: &mut Sources) {
     // Seeded with the crates: third-party functions have no parent here.
     let mut containers: HashSet<String> = graph.nodes.iter().map(|n| n.id.clone()).collect();
     let mut ids: HashMap<String, String> = HashMap::new();
@@ -123,13 +133,14 @@ fn add_code(graph: &mut Graph, index: scip::Index) {
 
         let parent = add_modules(graph, &mut containers, &path);
         let id = join(&parent, &path.item);
+        let cols = sources.cols(&function.span);
 
         graph.nodes.push(Node {
             id: id.clone(),
             kind: NodeKind::Function,
             name: label(&path.item, &function.name),
             parent: Some(parent),
-            span: Some(function.span),
+            span: Some(Span { cols, ..function.span }),
         });
         ids.insert(function.symbol, id);
     }

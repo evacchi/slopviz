@@ -11,7 +11,7 @@
 //! └── crdt                crate
 //! ```
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Id of the tree root. Not a valid crate name, so it cannot collide.
 pub(crate) const ROOT_ID: &str = ".";
@@ -36,12 +36,16 @@ pub struct Node {
 }
 
 /// Where a node lives in the source. Lines are 1-based and inclusive.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Span {
     /// Relative to the repo root.
     pub file: String,
     pub start: u32,
     pub end: u32,
+
+    /// Width of the widest line, in chars. Sizes the code view.
+    #[serde(default)]
+    pub cols: u32,
 }
 
 #[derive(Debug, Serialize)]

@@ -3,7 +3,7 @@
 import { select } from "https://esm.sh/d3-selection@3";
 import { zoom, zoomIdentity } from "https://esm.sh/d3-zoom@3";
 
-import { fetchGraph } from "./api.js";
+import { fetchGraph, fetchSource } from "./api.js";
 import { layout } from "./layout.js";
 import { createRenderer } from "./render.js";
 import { buildTree } from "./tree.js";
@@ -34,7 +34,7 @@ async function main() {
   });
   status.textContent = `layout ${Math.round(performance.now() - started)} ms`;
 
-  const renderer = createRenderer(viewport, tree);
+  const renderer = createRenderer(viewport, tree, fetchSource);
   const refresh = (transform) => {
     const { width, height } = canvas.getBoundingClientRect();
     renderer.update(transform, width, height);

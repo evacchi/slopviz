@@ -181,6 +181,9 @@ fn body_span(document: &Document, occurrence: &Occurrence) -> Option<Span> {
         file: document.relative_path.clone(),
         start,
         end,
+
+        // Unknown to the index; measured from the source later.
+        cols: 0,
     })
 }
 

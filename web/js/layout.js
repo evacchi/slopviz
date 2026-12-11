@@ -1,6 +1,6 @@
 // Positions the whole tree once, bottom-up, so zooming never moves a box.
 //
-//   1. size the leaves from their labels
+//   1. size the leaves: functions to fit their code, the rest their label
 //   2. lay out each container's children with ELK
 //   3. shrink the result into a box of comparable size, one level up
 //
@@ -15,6 +15,18 @@ import ELK from "https://esm.sh/elkjs@0.9.3/lib/elk.bundled.js";
 const CHAR_WIDTH = 8;
 const LEAF_PADDING = 28;
 const LEAF_HEIGHT = 36;
+
+// Geometry of the code view, shared with the renderer.
+export const CODE = {
+  fontSize: 13,
+  charWidth: 7.8,
+  lineHeight: 18,
+  header: 30,
+  padding: 12,
+
+  // Columns reserved for line numbers, e.g. "1234  ".
+  gutter: 6,
+};
 
 // A container's header and margins grow with its content,
 // so its label stays readable from the zoom level where it opens.
@@ -53,8 +65,7 @@ function countContainers(node) {
 
 async function place(node, tick) {
   if (node.children.length === 0) {
-    node.width = node.name.length * CHAR_WIDTH + LEAF_PADDING;
-    node.height = LEAF_HEIGHT;
+    sizeLeaf(node);
     return;
   }
 
@@ -83,6 +94,23 @@ async function place(node, tick) {
   node.routes = (result.edges ?? []).flatMap((edge) => toRoutes(edge, margin, header));
 
   tick();
+}
+
+function sizeLeaf(node) {
+  const labelWidth = node.name.length * CHAR_WIDTH + LEAF_PADDING;
+
+  if (node.span === null) {
+    node.width = labelWidth;
+    node.height = LEAF_HEIGHT;
+    return;
+  }
+
+  const lines = node.span.end - node.span.start + 1;
+  const codeWidth = (CODE.gutter + node.span.cols) * CODE.charWidth + 2 * CODE.padding;
+
+  node.header = CODE.header;
+  node.width = Math.max(labelWidth, codeWidth);
+  node.height = CODE.header + lines * CODE.lineHeight + CODE.padding;
 }
 
 function toElk(node) {
