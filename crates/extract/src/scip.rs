@@ -1,8 +1,8 @@
 //! Driver for the SCIP index. Runs rust-analyzer and decodes its output,
-//! so the rest of the crate sees functions and references, not protobuf.
+//! so the rest of the crate sees items and references, not protobuf.
 //!
 //! ```text
-//! rust-analyzer scip ──► index.scip ──► Index { functions, references }
+//! rust-analyzer scip ──► index.scip ──► Index { items, references }
 //! ```
 
 use std::collections::{HashMap, HashSet};
@@ -19,19 +19,36 @@ use crate::graph::Span;
 
 const ANALYZER: &str = "rust-analyzer";
 const FUNCTION_KINDS: [Kind; 3] = [Kind::Function, Kind::Method, Kind::StaticMethod];
+const TYPE_KINDS: [Kind; 5] = [
+    Kind::Struct,
+    Kind::Enum,
+    Kind::Union,
+    Kind::Trait,
+    Kind::TypeAlias,
+];
 
 pub(crate) struct Index {
-    pub(crate) functions: Vec<Function>,
+    /// Functions and types.
+    pub(crate) items: Vec<Item>,
     /// In source order.
     pub(crate) references: Vec<Reference>,
 }
 
-pub(crate) struct Function {
+pub(crate) struct Item {
     pub(crate) symbol: String,
+    pub(crate) kind: ItemKind,
 
     /// Bare name, e.g. `new`.
     pub(crate) name: String,
     pub(crate) span: Span,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum ItemKind {
+    Function,
+
+    /// A struct, enum, union, trait or type alias.
+    Type,
 }
 
 /// A mention of `callee` inside the body of `caller`.
@@ -67,8 +84,8 @@ pub(crate) fn load(path: &Path) -> Result<Index, Error> {
     let bytes = fs::read(path).map_err(Error::IndexRead)?;
     let raw = RawIndex::parse_from_bytes(&bytes).map_err(Error::IndexParse)?;
 
-    let functions = functions(&raw.documents);
-    let known: HashSet<&str> = functions.iter().map(|f| f.symbol.as_str()).collect();
+    let items = items(&raw.documents);
+    let known: HashSet<&str> = items.iter().map(|item| item.symbol.as_str()).collect();
 
     let mut references = Vec::new();
 
@@ -78,16 +95,16 @@ pub(crate) fn load(path: &Path) -> Result<Index, Error> {
 
     Ok(Index {
         references,
-        functions,
+        items,
     })
 }
 
-fn functions(documents: &[Document]) -> Vec<Function> {
-    let names = function_names(documents);
+fn items(documents: &[Document]) -> Vec<Item> {
+    let known = item_names(documents);
 
     // A file compiled into several targets defines its symbols repeatedly.
     let mut seen = HashSet::new();
-    let mut functions = Vec::new();
+    let mut items = Vec::new();
 
     for document in documents {
         for occurrence in &document.occurrences {
@@ -95,7 +112,7 @@ fn functions(documents: &[Document]) -> Vec<Function> {
                 continue;
             }
 
-            let Some(name) = names.get(occurrence.symbol.as_str()) else {
+            let Some(&(name, kind)) = known.get(occurrence.symbol.as_str()) else {
                 continue;
             };
 
@@ -107,29 +124,38 @@ fn functions(documents: &[Document]) -> Vec<Function> {
                 continue;
             }
 
-            functions.push(Function {
+            items.push(Item {
                 symbol: occurrence.symbol.clone(),
+                kind,
                 name: name.to_string(),
                 span,
             });
         }
     }
 
-    functions
+    items
 }
 
-/// Symbol -> bare name, for every function-like symbol.
-fn function_names(documents: &[Document]) -> HashMap<&str, &str> {
+/// Symbol -> bare name and kind, for every function and type.
+fn item_names(documents: &[Document]) -> HashMap<&str, (&str, ItemKind)> {
     documents
         .iter()
         .flat_map(|document| &document.symbols)
-        .filter(|info| {
-            info.kind
-                .enum_value()
-                .is_ok_and(|kind| FUNCTION_KINDS.contains(&kind))
+        .filter_map(|info| {
+            let kind = item_kind(info.kind.enum_value().ok()?)?;
+
+            Some((info.symbol.as_str(), (info.display_name.as_str(), kind)))
         })
-        .map(|info| (info.symbol.as_str(), info.display_name.as_str()))
         .collect()
+}
+
+/// None for what is not a node: fields, constants, modules, …
+fn item_kind(kind: Kind) -> Option<ItemKind> {
+    if FUNCTION_KINDS.contains(&kind) {
+        return Some(ItemKind::Function);
+    }
+
+    TYPE_KINDS.contains(&kind).then_some(ItemKind::Type)
 }
 
 fn collect_references(document: &Document, known: &HashSet<&str>, references: &mut Vec<Reference>) {
@@ -177,7 +203,7 @@ fn collect_references(document: &Document, known: &HashSet<&str>, references: &m
     }
 }
 
-/// The innermost body containing `line`: nested functions start later.
+/// The innermost body containing `line`: nested items start later.
 fn enclosing<'a>(bodies: &[(Span, &'a str)], line: u32) -> Option<&'a str> {
     bodies
         .iter()

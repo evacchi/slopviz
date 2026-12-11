@@ -7,9 +7,12 @@
 //! ├── swim                crate ──depends──► crdt
 //! │   ├── swim::lib.rs    file: functions written next to submodules
 //! │   └── swim::node      module
-//! │       └── …::new().   function ──calls──► …
+//! │       ├── …::new().   function ──calls──► …
+//! │       └── …::Node#    type ──uses──► …
 //! └── crdt                crate
 //! ```
+
+use std::cmp::Reverse;
 
 use serde::{Deserialize, Serialize};
 
@@ -32,7 +35,7 @@ impl Graph {
 
     /// The node to look at for a place in a file.
     ///
-    /// With lines: the function sharing the most lines with them.
+    /// With lines: the function or type sharing the most lines with them.
     /// Without, or when no function matches: what contains the file's functions.
     pub fn locate(&self, file: &str, lines: Option<(u32, u32)>) -> Option<&Node> {
         let in_file = || {
@@ -44,7 +47,12 @@ impl Graph {
         let hit = lines.and_then(|lines| {
             in_file()
                 .filter(|node| node.span.as_ref().is_some_and(|span| span.overlap(lines) > 0))
-                .max_by_key(|node| node.span.as_ref().map(|span| span.overlap(lines)))
+                // On a tie the shorter wins: a method, not the trait around it.
+                .max_by_key(|node| {
+                    node.span
+                        .as_ref()
+                        .map(|span| (span.overlap(lines), Reverse(span.end - span.start)))
+                })
         });
 
         if hit.is_some() {
@@ -136,6 +144,9 @@ pub enum NodeKind {
     Module,
     File,
     Function,
+
+    /// A struct, enum, union, trait or type alias.
+    Type,
 }
 
 #[derive(Debug, Serialize)]
@@ -150,4 +161,7 @@ pub struct Edge {
 pub enum EdgeKind {
     Depends,
     Calls,
+
+    /// A type names another, e.g. as the type of a field.
+    Uses,
 }

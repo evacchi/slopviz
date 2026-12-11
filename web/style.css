@@ -8,6 +8,7 @@
   --crate: light-dark(#eef2f7, #1e2228);
   --module: light-dark(#e2e9f2, #272d35);
   --function: light-dark(#ffffff, #323a45);
+  --type: light-dark(#fdf6e3, #3a3526);
 
   --accent: light-dark(#2563eb, #6ea8fe);
   --panel: light-dark(#f1f3f5, #1b1e23);
@@ -114,6 +115,7 @@ main {
 
 #sidebar .row.function { opacity: 0.85; }
 #sidebar .row.file { font-style: italic; }
+#sidebar .row.type:not(.selected) { color: var(--syntax-type); }
 
 #canvas {
   display: block;
@@ -157,6 +159,7 @@ main {
 
 .node.file > rect { stroke-dasharray: 4 3; }
 .node.function > rect { fill: var(--function); }
+.node.type > rect { fill: var(--type); }
 
 .node text {
   fill: var(--text);

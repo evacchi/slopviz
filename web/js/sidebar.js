@@ -6,7 +6,7 @@
 //       ▸ node
 //       ▸ crypto
 
-const KIND_ORDER = ["workspace", "crate", "module", "file", "function"];
+const KIND_ORDER = ["workspace", "crate", "module", "file", "type", "function"];
 
 // `onPick(node)` runs when the user clicks a row.
 export function createSidebar(element, root, onPick) {

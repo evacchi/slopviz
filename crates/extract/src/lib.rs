@@ -27,6 +27,7 @@ pub use git::{ChangeKind, GitError};
 pub use graph::{Edge, EdgeKind, Graph, Node, NodeKind, Reference, Span};
 
 use graph::{ID_SEPARATOR, ROOT_ID};
+use scip::ItemKind;
 use source::Sources;
 
 /// Directories and modules holding code that is not part of the design.
@@ -105,14 +106,14 @@ pub fn diff(graph: &Graph, repo: &Path, base: &str) -> Result<Vec<Change>, Error
     Ok(diff::locate(graph, &hunks))
 }
 
-/// Re-reads `file` after an edit and moves its functions to where they
-/// are now. Returns the ids of the nodes that moved.
+/// Re-reads `file` after an edit and moves its functions and types to
+/// where they are now. Returns the ids of the nodes that moved.
 ///
-/// Functions are matched by name, in order, so the n-th `Foo::new` stays
-/// the n-th `Foo::new`. Added and removed functions wait for a re-index.
+/// They are matched by name, in order, so the n-th `Foo::new` stays the
+/// n-th `Foo::new`. Added and removed ones wait for a re-index.
 pub fn refresh_file(graph: &mut Graph, repo: &Path, file: &str) -> Result<Vec<String>, Error> {
     let text = source::read_file(repo, file).map_err(Error::SourceRead)?;
-    let found = syntax::functions(&text, &NON_PRODUCTION).map_err(Error::SourceParse)?;
+    let found = syntax::items(&text, &NON_PRODUCTION).map_err(Error::SourceParse)?;
 
     let mut by_label: HashMap<String, VecDeque<syntax::Found>> = HashMap::new();
 
@@ -202,35 +203,40 @@ fn add_crates(graph: &mut Graph, crates: Vec<cargo::Crate>) {
     }
 }
 
-/// Hangs modules and functions under the crates, then links the references.
+/// Hangs modules, functions and types under the crates, then links the
+/// references.
 fn add_code(graph: &mut Graph, index: scip::Index, sources: &mut Sources) {
     // Seeded with the crates: third-party functions have no parent here.
     let mut containers: HashSet<String> = graph.nodes.iter().map(|n| n.id.clone()).collect();
     // Symbol -> position of its node in `graph.nodes`.
     let mut positions: HashMap<String, usize> = HashMap::new();
 
-    for function in index.functions {
-        let Some(path) = symbol::parse(&function.symbol) else {
+    for item in index.items {
+        let Some(path) = symbol::parse(&item.symbol) else {
             continue;
         };
 
-        if !containers.contains(&path.krate) || is_non_production(&path, &function.span) {
+        if !containers.contains(&path.krate) || is_non_production(&path, &item.span) {
             continue;
         }
 
         let parent = add_modules(graph, &mut containers, &path);
         let id = join(&parent, &path.item);
-        let cols = sources.cols(&function.span);
+        let cols = sources.cols(&item.span);
+        let (kind, name) = match item.kind {
+            ItemKind::Function => (NodeKind::Function, label(&path.item, &item.name)),
+            ItemKind::Type => (NodeKind::Type, item.name),
+        };
 
         graph.nodes.push(Node {
             id,
-            kind: NodeKind::Function,
-            name: label(&path.item, &function.name),
+            kind,
+            name,
             parent: Some(parent),
-            span: Some(Span { cols, ..function.span }),
+            span: Some(Span { cols, ..item.span }),
             refs: Vec::new(),
         });
-        positions.insert(function.symbol, graph.nodes.len() - 1);
+        positions.insert(item.symbol, graph.nodes.len() - 1);
     }
 
     let mut linked: HashSet<(usize, usize)> = HashSet::new();
@@ -245,12 +251,14 @@ fn add_code(graph: &mut Graph, index: scip::Index, sources: &mut Sources) {
 
         let to_id = graph.nodes[to].id.clone();
 
-        // Many references between two functions still make one edge.
-        if linked.insert((from, to)) {
+        // Many references between two nodes still make one edge.
+        if let Some(kind) = edge_kind(&graph.nodes[from].kind, &graph.nodes[to].kind)
+            && linked.insert((from, to))
+        {
             graph.edges.push(Edge {
                 from: graph.nodes[from].id.clone(),
                 to: to_id.clone(),
-                kind: EdgeKind::Calls,
+                kind,
             });
         }
 
@@ -260,6 +268,18 @@ fn add_code(graph: &mut Graph, index: scip::Index, sources: &mut Sources) {
             end: reference.end,
             to: to_id,
         });
+    }
+}
+
+/// The edge a reference stands for, if any.
+///
+/// A function naming a type gets none: nearly every function names
+/// several, and the arrows would bury the calls.
+fn edge_kind(from: &NodeKind, to: &NodeKind) -> Option<EdgeKind> {
+    match (from, to) {
+        (NodeKind::Function, NodeKind::Function) => Some(EdgeKind::Calls),
+        (NodeKind::Type, NodeKind::Type) => Some(EdgeKind::Uses),
+        _ => None,
     }
 }
 
@@ -289,7 +309,7 @@ fn add_modules(graph: &mut Graph, containers: &mut HashSet<String>, path: &symbo
     parent
 }
 
-/// Moves functions that sit next to modules into one node per file,
+/// Moves functions and types that sit next to modules into one node per file,
 /// so a container holds either modules or functions, never a mix.
 ///
 /// ```text
@@ -315,7 +335,8 @@ fn group_loose(graph: &mut Graph) {
     let mut files: BTreeMap<String, Node> = BTreeMap::new();
 
     for node in &mut graph.nodes {
-        let (NodeKind::Function, Some(parent), Some(span)) = (&node.kind, &node.parent, &node.span)
+        let (NodeKind::Function | NodeKind::Type, Some(parent), Some(span)) =
+            (&node.kind, &node.parent, &node.span)
         else {
             continue;
         };

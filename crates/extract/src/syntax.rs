@@ -1,8 +1,9 @@
-//! Driver for `syn`. Finds the functions of one file in milliseconds,
-//! to follow edits without waiting for a full index.
+//! Driver for `syn`. Finds the functions and types of one file in
+//! milliseconds, to follow edits without waiting for a full index.
 //!
 //! ```text
-//! impl SwimNode { fn new() {} }   ──►   Found { label: "SwimNode::new", 1..=1 }
+//! struct SwimNode;                ──►   Found { label: "SwimNode", 1..=1 }
+//! impl SwimNode { fn new() {} }   ──►   Found { label: "SwimNode::new", 2..=2 }
 //! ```
 
 use quote::ToTokens;
@@ -10,7 +11,7 @@ use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 
 pub(crate) struct Found {
-    /// Same form as a function node's name, e.g. `SwimNode::new`.
+    /// Same form as a node's name, e.g. `SwimNode::new` or `SwimNode`.
     pub(crate) label: String,
 
     /// 1-based inclusive lines, attributes and doc comments included.
@@ -18,9 +19,9 @@ pub(crate) struct Found {
     pub(crate) end: u32,
 }
 
-/// Lists the functions in `text`, in source order.
+/// Lists the functions and types in `text`, in source order.
 /// Modules named in `skip` are not searched.
-pub(crate) fn functions(text: &str, skip: &[&str]) -> Result<Vec<Found>, syn::Error> {
+pub(crate) fn items(text: &str, skip: &[&str]) -> Result<Vec<Found>, syn::Error> {
     let file = syn::parse_file(text)?;
     let mut finder = Finder {
         skip,
@@ -47,6 +48,16 @@ impl Finder<'_> {
             Some(owner) => format!("{owner}::{name}"),
             None => name.to_string(),
         };
+
+        self.push(label, item);
+    }
+
+    /// A type is known by its bare name, wherever it is written.
+    fn add_type(&mut self, name: &syn::Ident, item: &impl Spanned) {
+        self.push(name.to_string(), item);
+    }
+
+    fn push(&mut self, label: String, item: &impl Spanned) {
         let span = item.span();
 
         self.found.push(Found {
@@ -76,7 +87,24 @@ impl<'ast> Visit<'ast> for Finder<'_> {
         self.owners.pop();
     }
 
+    fn visit_item_struct(&mut self, node: &'ast syn::ItemStruct) {
+        self.add_type(&node.ident, node);
+    }
+
+    fn visit_item_enum(&mut self, node: &'ast syn::ItemEnum) {
+        self.add_type(&node.ident, node);
+    }
+
+    fn visit_item_union(&mut self, node: &'ast syn::ItemUnion) {
+        self.add_type(&node.ident, node);
+    }
+
+    fn visit_item_type(&mut self, node: &'ast syn::ItemType) {
+        self.add_type(&node.ident, node);
+    }
+
     fn visit_item_trait(&mut self, node: &'ast syn::ItemTrait) {
+        self.add_type(&node.ident, node);
         self.owners.push(node.ident.to_string());
         visit::visit_item_trait(self, node);
         self.owners.pop();
@@ -124,8 +152,8 @@ mod tests {
 ";
 
     #[test]
-    fn finds_functions_with_owner_and_lines() {
-        let found = functions(SOURCE, &["tests"]).unwrap();
+    fn finds_items_with_owner_and_lines() {
+        let found = items(SOURCE, &["tests"]).unwrap();
         let summary: Vec<(&str, u32, u32)> = found
             .iter()
             .map(|f| (f.label.as_str(), f.start, f.end))
@@ -133,12 +161,18 @@ mod tests {
 
         assert_eq!(
             summary,
-            [("free", 1, 1), ("Node::new", 6, 9), ("Greet::hello", 13, 13)]
+            [
+                ("free", 1, 1),
+                ("Node", 3, 3),
+                ("Node::new", 6, 9),
+                ("Greet", 12, 14),
+                ("Greet::hello", 13, 13),
+            ]
         );
     }
 
     #[test]
     fn rejects_broken_source() {
-        assert!(functions("fn (", &[]).is_err());
+        assert!(items("fn (", &[]).is_err());
     }
 }
