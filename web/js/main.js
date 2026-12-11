@@ -8,6 +8,7 @@
 //   [ and ] through a review's changes
 //   or a tour's stops, space to play them,
 //   s to show functions as summaries or code,
+//   t to switch between the clean and the neon look,
 //   d to have the selected function or type explained
 //   with either on, the selected function is described in words
 
@@ -26,6 +27,7 @@ import { createRenderer } from "./render.js";
 import { describeStops, listStops, markReview } from "./review.js";
 import { createSidebar } from "./sidebar.js";
 import { el } from "./svg.js";
+import { createCaption, createTheme } from "./theme.js";
 import { buildTree } from "./tree.js";
 
 // Set on <body> while the jump modifier is held, to style jump targets.
@@ -42,6 +44,9 @@ const EXPLAIN_KEY = "d";
 // Switches functions between their code and a summary of it.
 const SUMMARY_KEY = "s";
 
+// Switches between the clean look and the neon one.
+const THEME_KEY = "t";
+
 // While playing, a stop stays up long enough to read its caption.
 const READ_MS = 2500;
 const READ_MS_PER_CHAR = 55;
@@ -49,7 +54,8 @@ const READ_MS_PER_CHAR = 55;
 async function main() {
   const canvas = document.getElementById("canvas");
   const status = document.getElementById("status");
-  const caption = document.getElementById("caption");
+  const theme = createTheme(document.documentElement);
+  const caption = createCaption(document.getElementById("caption"), theme.isTyped);
   const reviewLine = document.getElementById("review");
   const panel = document.getElementById("sidebar");
   const viewport = el("g", {});
@@ -218,7 +224,7 @@ async function main() {
     renderer.point(node, isCode && lines !== null ? [lines] : null);
     show(node);
     camera.flyTo(node, region);
-    caption.textContent = say;
+    caption.set(say);
     describe();
     history.pushState(null, "", `#${encodeURIComponent(node.id)}`);
   }
@@ -276,6 +282,10 @@ async function main() {
       status.textContent = `functions show ${showing} · ${SUMMARY_KEY} to switch`;
     }
 
+    if (event.key === THEME_KEY) {
+      status.textContent = `${theme.toggle()} look · ${THEME_KEY} to switch`;
+    }
+
     if (event.key === PLAY_KEY && stops.length > 0) {
       // Space would also scroll the tree view.
       event.preventDefault();
@@ -302,7 +312,7 @@ async function main() {
     pause();
     plan();
     position = -1;
-    caption.textContent = "";
+    caption.set("");
     describe();
 
     if (tour !== null) {
@@ -348,7 +358,7 @@ async function main() {
     renderer.mark(node, { lines: isCode ? lines : null, changed });
     show(node);
     camera.flyTo(node, region);
-    caption.textContent = say ?? "";
+    caption.set(say ?? "");
   }
 
   // The server re-indexed: swap the whole graph, stay on the same node.

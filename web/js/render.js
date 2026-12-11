@@ -56,6 +56,20 @@ const HEADER_FONT_RATIO = 0.5;
 const CORNER_RATIO = 0.04;
 const MAX_CORNER = 6;
 
+// On an edge leaving or reaching the selected node or one of its
+// ancestors: where the selection calls, and what calls it.
+const OUT_CLASS = "out";
+const IN_CLASS = "in";
+
+// Ids of the selected node and its ancestors.
+// Shared by every renderer, like `summarizing`.
+let trail = new Set();
+
+// The backdrop grid drifts slower than the diagram, so the diagram
+// seems to float above it.
+const PARALLAX = 0.35;
+const GRID_PX = 44;
+
 // Arrowhead, in screen px, pointing at the origin along +x.
 const HEAD_PATH = "M 0 0 L -7 -3 L -7 3 z";
 
@@ -73,6 +87,7 @@ export function createRenderer(viewport, root, load) {
   function update(transform, width, height) {
     viewport.setAttribute("transform", transform);
     viewport.style.setProperty("--k", transform.k);
+    moveBackdrop(viewport.ownerSVGElement.parentElement, transform);
 
     view = {
       k: transform.k,
@@ -97,6 +112,16 @@ export function createRenderer(viewport, root, load) {
     selected = node;
     node.selected = true;
     node.group?.classList.add("selected");
+
+    trail = new Set();
+
+    for (let on = node; on !== null; on = on.parent) {
+      trail.add(on.id);
+    }
+
+    for (const route of viewport.querySelectorAll(".route")) {
+      light(route);
+    }
   }
 
   // The innermost node drawn under a DOM element, if any.
@@ -449,12 +474,35 @@ function fitWidth(label, width) {
   return width / (label.length * GLYPH_RATIO);
 }
 
-function drawRoute(parent, points) {
+// Sets the backdrop's cell size and offset for this zoom transform.
+// The cell size cycles between GRID_PX and twice that as one zooms,
+// so the grid never gets too fine or too coarse to see.
+function moveBackdrop(backdrop, transform) {
+  const cycle = Math.log2(transform.k) * PARALLAX;
+  const cell = GRID_PX * 2 ** (cycle - Math.floor(cycle));
+
+  backdrop.style.setProperty("--grid-cell", `${cell}px`);
+  backdrop.style.setProperty("--grid-x", `${transform.x * PARALLAX}px`);
+  backdrop.style.setProperty("--grid-y", `${transform.y * PARALLAX}px`);
+}
+
+// Marks a drawn route as leaving or reaching the selection's trail.
+function light(route) {
+  route.classList.toggle(OUT_CLASS, trail.has(route.dataset.from));
+  route.classList.toggle(IN_CLASS, trail.has(route.dataset.to));
+}
+
+// An edge is its line, a pulse that can run along it, and its arrowhead.
+function drawRoute(container, { from, to, points }) {
   const d = points
     .map((point, i) => `${i === 0 ? "M" : "L"} ${point.x} ${point.y}`)
     .join(" ");
+  const parent = el("g", { class: "route", "data-from": from, "data-to": to });
 
   parent.append(el("path", { class: "edge", d }));
+  parent.append(el("path", { class: "pulse", d }));
+  light(parent);
+  container.append(parent);
 
   // Aim the arrowhead along the last segment.
   const tip = points.at(-1);

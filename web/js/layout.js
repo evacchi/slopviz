@@ -179,11 +179,18 @@ function median(values) {
   return sorted[Math.floor(sorted.length / 2)];
 }
 
-// One polyline per edge section, shifted into the container's frame.
+// One polyline per edge section, shifted into the container's frame,
+// with the ids of the children it joins:
+//   { from: "viz::serve", to: "viz::model", points: [{ x, y }, …] }
 function toRoutes(edge, dx, dy) {
-  return (edge.sections ?? []).map((section) =>
-    [section.startPoint, ...(section.bendPoints ?? []), section.endPoint].map(
+  const [from] = edge.sources;
+  const [to] = edge.targets;
+
+  return (edge.sections ?? []).map((section) => ({
+    from,
+    to,
+    points: [section.startPoint, ...(section.bendPoints ?? []), section.endPoint].map(
       (point) => ({ x: point.x + dx, y: point.y + dy }),
     ),
-  );
+  }));
 }

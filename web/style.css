@@ -41,6 +41,11 @@
   /* Zoom factor (--k) and nesting scale (--s), set by the renderer. */
   --k: 1;
   --s: 1;
+
+  /* The backdrop's cell and offset, set by the renderer as one moves. */
+  --grid-cell: 44px;
+  --grid-x: 0px;
+  --grid-y: 0px;
 }
 
 html, body {
@@ -61,7 +66,7 @@ main {
   min-width: 0;
   background:
     radial-gradient(ellipse 80% 60% at 50% 0%, color-mix(in srgb, var(--accent) 9%, transparent), transparent),
-    radial-gradient(circle, var(--dot) 1px, transparent 1.5px) 0 0 / 22px 22px;
+    radial-gradient(circle, var(--dot) 1px, transparent 1.5px) var(--grid-x) var(--grid-y) / var(--grid-cell) var(--grid-cell);
 }
 
 #sidebar {
@@ -467,6 +472,19 @@ main {
   text-decoration: underline;
 }
 
+/* Edges of the selection's trail: where it calls, and what calls it. */
+.route.out > .edge { stroke: var(--accent); stroke-opacity: 0.9; }
+.route.in > .edge { stroke: var(--accent-2); stroke-opacity: 0.9; }
+.route.out .head { fill: var(--accent); }
+.route.in .head { fill: var(--accent-2); }
+
+/* Runs along a lit edge, in the neon look only. */
+.pulse {
+  display: none;
+  fill: none;
+  vector-effect: non-scaling-stroke;
+}
+
 .edge {
   fill: none;
   stroke: var(--edge);
@@ -479,4 +497,214 @@ main {
 .head {
   fill: var(--edge);
   transform: scale(calc(1 / (var(--k) * var(--s))));
+}
+
+
+/* ── The neon look ────────────────────────────────────────────────────
+   80s wireframe: black fills, glowing outlines, a line grid for a floor.
+   Depth is the brightness of a line, not the shade of a fill.
+   Code stays plain: no glow on it and nothing drawn over it. */
+
+:root[data-theme="neon"] {
+  color-scheme: dark;
+
+  --bg: #04050a;
+  --grid: #0b3442;
+  --stroke: #17566b;
+  --text: #d6f7ff;
+  --edge: #1d7088;
+  --crate: #05070dcc;
+  --module: #060911e6;
+  --function: #070b14;
+  --type: #100b03;
+  --block: #0a1320;
+
+  --accent: #19e6ff;
+  --accent-2: #ff3bd4;
+  --panel: #05080fd9;
+  --hover: #0b1d2b;
+  --shadow: #19e6ff2e;
+
+  --changed: #ffe14a;
+  --diff: #ff3bd4;
+  --diff-added: #3dff9e;
+  --diff-modified: #4aa8ff;
+  --diff-removed: #ff4d6d;
+
+  --amber: #ffb000;
+
+  --syntax-keyword: #ff6ad5;
+  --syntax-string: #7dffb0;
+  --syntax-comment: #5b7f95;
+  --syntax-number: #ffb86b;
+  --syntax-function: #5cd8ff;
+  --syntax-type: #ffd866;
+  --syntax-meta: #8f9bff;
+}
+
+/* A line grid over faint scanlines, under the diagram. */
+[data-theme="neon"] main {
+  background:
+    radial-gradient(ellipse 90% 70% at 50% 110%, color-mix(in srgb, var(--accent-2) 14%, transparent), transparent),
+    radial-gradient(ellipse 80% 55% at 50% -10%, color-mix(in srgb, var(--accent) 12%, transparent), transparent),
+    repeating-linear-gradient(0deg, #ffffff05 0 1px, transparent 1px 3px),
+    linear-gradient(var(--grid) 1px, transparent 1px) var(--grid-x) var(--grid-y) / var(--grid-cell) var(--grid-cell),
+    linear-gradient(90deg, var(--grid) 1px, transparent 1px) var(--grid-x) var(--grid-y) / var(--grid-cell) var(--grid-cell);
+}
+
+[data-theme="neon"] .node.crate > rect,
+[data-theme="neon"] .node.module > rect,
+[data-theme="neon"] .node.file > rect {
+  stroke: color-mix(in srgb, var(--accent-2) 45%, var(--stroke));
+}
+
+[data-theme="neon"] .node.function > rect { stroke: color-mix(in srgb, var(--accent) 55%, var(--stroke)); }
+[data-theme="neon"] .node.type > rect { stroke: color-mix(in srgb, var(--amber) 70%, var(--stroke)); }
+
+[data-theme="neon"] .node:hover > rect { stroke: var(--accent); }
+
+[data-theme="neon"] .node.crate > .title,
+[data-theme="neon"] .node.crate > .header,
+[data-theme="neon"] .node.module > .title,
+[data-theme="neon"] .node.module > .header {
+  fill: var(--accent-2);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+[data-theme="neon"] .node.function > .title,
+[data-theme="neon"] .node.function > .header { fill: var(--accent); }
+
+[data-theme="neon"] .node.type > .title,
+[data-theme="neon"] .node.type > .header { fill: var(--amber); }
+
+[data-theme="neon"] .node.open > .header { opacity: 1; }
+
+/* The selection powers up once, then keeps its glow. */
+[data-theme="neon"] .node.selected > rect {
+  stroke: var(--accent);
+  filter:
+    drop-shadow(0 0 calc(4px / (var(--k) * var(--s))) var(--accent))
+    drop-shadow(0 0 calc(18px / (var(--k) * var(--s))) color-mix(in srgb, var(--accent) 60%, transparent));
+  animation: power-up 0.45s ease-out 1;
+}
+
+@keyframes power-up {
+  from {
+    stroke: white;
+    stroke-width: 6px;
+  }
+}
+
+[data-theme="neon"] .node.diff > rect { stroke: var(--diff); }
+
+/* A light trail runs towards what the selection calls, and from its callers. */
+[data-theme="neon"] .route.out > .pulse,
+[data-theme="neon"] .route.in > .pulse {
+  display: inline;
+  stroke: white;
+  stroke-width: 2px;
+  stroke-linecap: round;
+  stroke-dasharray: 18 140;
+  animation: trail 1.6s linear infinite;
+}
+
+[data-theme="neon"] .route.out > .edge,
+[data-theme="neon"] .route.in > .edge {
+  stroke-width: 1.5px;
+  stroke-opacity: 1;
+}
+
+@keyframes trail {
+  from { stroke-dashoffset: 158; }
+  to { stroke-dashoffset: 0; }
+}
+
+[data-theme="neon"] #sidebar {
+  border-right-color: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+[data-theme="neon"] #sidebar .row.selected {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+  box-shadow: inset 2px 0 0 var(--accent);
+  text-shadow: 0 0 8px var(--accent);
+}
+
+[data-theme="neon"] #sidebar .row.selected .badge {
+  background: color-mix(in srgb, var(--diff) 22%, transparent);
+  color: var(--diff);
+}
+
+[data-theme="neon"] #status,
+[data-theme="neon"] #review,
+[data-theme="neon"] #explain,
+[data-theme="neon"] #caption {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  border-radius: 2px;
+  box-shadow: 0 0 22px var(--shadow), inset 0 0 22px #19e6ff0d;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+[data-theme="neon"] #review {
+  border-color: var(--diff);
+  box-shadow: 0 0 18px color-mix(in srgb, var(--diff) 35%, transparent);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+[data-theme="neon"] #status {
+  color: var(--accent);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+[data-theme="neon"] #explain { font-size: 13px; }
+
+[data-theme="neon"] #explain .heading {
+  color: var(--accent);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  opacity: 1;
+}
+
+[data-theme="neon"] #explain .purpose {
+  color: var(--accent);
+  text-shadow: 0 0 10px color-mix(in srgb, var(--accent) 55%, transparent);
+  letter-spacing: 0;
+}
+
+[data-theme="neon"] #explain li::marker { color: var(--accent-2); }
+[data-theme="neon"] #explain li { border-radius: 2px; }
+
+/* Typed out by the viewer, with a cursor after the last character. */
+[data-theme="neon"] #caption {
+  border-left: 3px solid var(--accent-2);
+  color: var(--accent);
+  font-size: 14px;
+  text-shadow: 0 0 8px color-mix(in srgb, var(--accent) 50%, transparent);
+}
+
+[data-theme="neon"] #caption::after {
+  content: "▌";
+  color: var(--accent-2);
+  animation: blink 0.9s steps(2) infinite;
+}
+
+@keyframes blink {
+  to { opacity: 0; }
+}
+
+[data-theme="neon"] .pointed-lines { opacity: 0.16; }
+[data-theme="neon"] .block.step > rect { stroke: color-mix(in srgb, var(--accent) 40%, var(--stroke)); }
+[data-theme="neon"] .purpose { fill: var(--accent); }
+
+/* Motion is decoration here: none of it for those who ask for less. */
+@media (prefers-reduced-motion: reduce) {
+  .pulse { display: none !important; }
+
+  [data-theme="neon"] .node.selected > rect,
+  [data-theme="neon"] #caption::after {
+    animation: none;
+  }
 }
