@@ -11,7 +11,6 @@
 import { drawCode } from "./code.js";
 import { CODE } from "./layout.js";
 import { drawSummary, planSummary } from "./summary.js";
-import { blocksOf } from "./words.js";
 import { el, text } from "./svg.js";
 
 // Classes an agent's updates put on a node.
@@ -34,10 +33,6 @@ const CODE_LINE_PX = 7;
 const FUNCTION_KIND = "function";
 const CODE_DETAIL = "code";
 const SUMMARY_DETAIL = "summary";
-
-// What a summary's labels are, as a prefix of the key of what is drawn.
-const CODE_LABELS = "c";
-const WORD_LABELS = "w";
 
 // A function is asked for its summary once it is this tall on screen, in px.
 const SUMMARY_PX = 40;
@@ -137,12 +132,12 @@ export function createRenderer(viewport, root, load) {
 
   let pointed = null;
 
-  // Highlights `lines` of `node` until the next call. Null lines only
-  // clear the previous highlight.
-  function point(node, lines) {
+  // Highlights line ranges of `node` until the next call. Null only
+  // clears the previous highlight.
+  function point(node, ranges) {
     const previous = pointed;
 
-    pointed = lines === null ? null : node;
+    pointed = ranges === null ? null : node;
 
     if (previous !== null) {
       previous.pointed = undefined;
@@ -150,7 +145,7 @@ export function createRenderer(viewport, root, load) {
     }
 
     if (pointed !== null) {
-      node.pointed = lines;
+      node.pointed = ranges;
       redraw(node);
     }
   }
@@ -174,14 +169,7 @@ export function createRenderer(viewport, root, load) {
     return summarizing;
   }
 
-  // Draws `node`'s summary again, after its description arrived.
-  function refresh(node) {
-    if (node.open && node.detail === SUMMARY_DETAIL) {
-      refreshSummary(node, view);
-    }
-  }
-
-  return { update, select, nodeAt, mark, point, rebuild, toggleSummary, refresh };
+  return { update, select, nodeAt, mark, point, rebuild, toggleSummary };
 }
 
 // Replays the flash animation, even when the node already has it.
@@ -262,7 +250,7 @@ function hasSummary(node, scale) {
     return false;
   }
 
-  return node.outline === undefined || planSummary(node, blocksOf(node), scale) !== null;
+  return node.outline === undefined || planSummary(node, node.outline, scale) !== null;
 }
 
 function hasCode(node) {
@@ -350,7 +338,7 @@ async function showSummary(node, content, view, load) {
   }
 
   // Nothing to summarize, e.g. an empty function: its code or title instead.
-  if (planSummary(node, blocksOf(node), node.absScale * view.k) === null) {
+  if (planSummary(node, node.outline, node.absScale * view.k) === null) {
     close(node);
     visit(node, view, load);
     return;
@@ -365,24 +353,16 @@ function refreshSummary(node, view) {
     return;
   }
 
-  const blocks = blocksOf(node);
-  const plan = planSummary(node, blocks, node.absScale * view.k);
+  const plan = planSummary(node, node.outline, node.absScale * view.k);
 
   // Nothing legible anymore: the next visit closes it.
-  if (plan === null) {
+  if (plan === null || plan.key === node.summaryKey) {
     return;
   }
 
-  // Words replace code labels without opening or closing a block.
-  const key = `${node.told === undefined ? CODE_LABELS : WORD_LABELS}${plan.key}`;
-
-  if (key === node.summaryKey) {
-    return;
-  }
-
-  node.summaryKey = key;
+  node.summaryKey = plan.key;
   node.content.replaceChildren();
-  drawSummary(node.content, node, blocks, plan);
+  drawSummary(node.content, node, node.outline, plan);
 }
 
 function drawNode(node) {

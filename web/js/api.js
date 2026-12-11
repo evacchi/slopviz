@@ -65,10 +65,10 @@ export async function fetchOutline(span) {
   return response.json();
 }
 
-// The function at `span` in words, from the language model. Slow the
-// first time, so ask only for what the user is looking at.
-//   { purpose: "Updates … after an edit.",
-//     blocks: [{ title: "Read the file", says: "Reads …", minor: false }] }
+// The code at `span` in words, from the language model. Slow the first
+// time, so ask only for what the user is looking at.
+//   { purpose: "Routes a command-line request.",
+//     steps: [{ says: "serve: run the server.", lines: [{ start: 76, end: 89 }] }] }
 export async function fetchDescription(span) {
   const query = new URLSearchParams({
     file: span.file,

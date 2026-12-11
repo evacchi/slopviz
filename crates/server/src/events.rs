@@ -31,7 +31,7 @@ pub(crate) enum Command {
 }
 
 /// 1-based inclusive lines.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Lines {
     pub(crate) start: u32,
     pub(crate) end: u32,

@@ -25,8 +25,8 @@ export function drawCode(parent, node, source) {
     parent.append(drawChanged(node));
   }
 
-  if (node.pointed !== undefined) {
-    parent.append(drawPointed(node));
+  for (const lines of node.pointed ?? []) {
+    parent.append(drawPointed(node, lines));
   }
 
   for (const [i, tokens] of tokenize(source).entries()) {
@@ -55,9 +55,9 @@ function drawChanged(node) {
   return el("rect", { class: "changed-lines", x: 0, y, width: node.width, height });
 }
 
-// A band behind the lines a tour stop or a flowchart step points at.
-function drawPointed(node) {
-  const { y, height } = lineRegion(node, node.pointed);
+// A band behind lines a tour stop or a step of an explanation points at.
+function drawPointed(node, lines) {
+  const { y, height } = lineRegion(node, lines);
 
   return el("rect", { class: "pointed-lines", x: 0, y, width: node.width, height });
 }

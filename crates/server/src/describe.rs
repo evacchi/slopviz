@@ -1,208 +1,199 @@
-//! Describes a function in words: the model labels the blocks of its
-//! control flow, so a reviewer reads what happens, not the code.
+//! Describes a piece of code in words, for a reviewer who wants to know
+//! what happens without reading it.
 //!
 //! ```text
-//! source + blocks ──► prompt ──► model ──► JSON ──► Description
+//! numbered source ──► prompt ──► model ──► JSON ──► Description
 //!
-//! 0: step lines 2-3            { "purpose": "Updates … after an edit.",
-//! 1: loop lines 6-8      ──►     "blocks": [
-//! 2:   step lines 7-7              { "id": 0, "title": "Read and parse file",
-//!                                    "says": "Reads the file …", "minor": false }, … ] }
+//! 74: fn main() {              { "purpose": "Routes a command-line request.",
+//! 75:     match action {         "steps": [
+//! 76:         Serve => …           { "says": "serve: run the server.",
+//! 91:         Focus => …             "lines": [[76, 89]] },
+//! 97:         Hook => …            { "says": "focus, touch: send it on.",
+//! …                                  "lines": [[91, 95]] } ] }
 //! ```
 //!
-//! The structure stays the parser's; the model only supplies the words.
-//! An answer that does not cover every block, in order, is refused.
+//! The model chooses what to group and what to skip: a step per syntax
+//! node would only paraphrase the code. Its steps are tied back to the
+//! code by line ranges, which are checked against the code's own lines.
 
 use std::fmt::Write;
 
-use extract::Block;
 use serde::{Deserialize, Serialize};
 
+use crate::events::Lines;
 use crate::model::{Model, ModelError};
 
 const INSTRUCTIONS: &str = "\
-You label the blocks of a Rust function for a reviewer who wants to know what happens, in plain words, without reading code.
-Give `purpose`: one sentence on what the function is for.
-For every block id give `title` (2 to 5 words, for a flowchart box) and `says` (one short plain sentence).
-Set `minor` to true for bookkeeping a reviewer can skip (declaring an empty list, etc).
-No identifiers, no code, no Rust terms.";
+Explain this Rust code to a reviewer who wants to know what happens without reading it.
+`purpose`: one sentence, under 20 words, on what it is for.
+`steps`: 2 to 5 steps, in the order things happen. Fewer is better: group related code into one step and leave out bookkeeping. \
+Cases that do the same kind of thing are one step that names them; never one step per case.
+Each step has `says` and `lines`.
+`says`: under 15 words, starting with a verb. Say what happens, not how: no parameters, no types, no data structures.
+`lines`: the line ranges the step covers as [[first, last], ...], using the line numbers shown.
+Use plain words. Use a name from the code only when a user would type or see it, such as a command name.";
 
-const REPLY_FORMAT: &str = r#"Reply with JSON only, no fence: {"purpose": "...", "blocks": [{"id": 0, "title": "...", "says": "...", "minor": false}]} with one entry per block id, in order."#;
+const REPLY_FORMAT: &str = r#"Reply with JSON only, no fence: {"purpose": "...", "steps": [{"says": "...", "lines": [[1, 2]]}]}"#;
 
-/// Room for the answer: a purpose, then a title and a sentence per block.
-const PURPOSE_TOKENS: u32 = 120;
-const TOKENS_PER_BLOCK: u32 = 70;
+/// Room for the answer: a purpose and a handful of sentences.
+const ANSWER_TOKENS: u32 = 700;
 
 /// Room to think first: the model's reasoning counts against the same
 /// limit, and an answer that runs out of it comes back empty.
 const REASONING_TOKENS: u32 = 4000;
 
-const INDENT: &str = "  ";
+/// How much of a bad answer an error quotes.
+const QUOTED_CHARS: usize = 200;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum DescribeError {
-    #[error("nothing to describe")]
-    NoBlocks,
-
     #[error(transparent)]
     Model(#[from] ModelError),
 
     #[error("model answer is not the JSON asked for: {0}")]
     BadAnswer(String),
 
-    #[error("model described {got} blocks, the function has {want}")]
-    WrongCount { got: usize, want: usize },
+    #[error("model gave no steps")]
+    NoSteps,
 }
 
-/// What a function does, in words.
-#[derive(Debug, Serialize, Deserialize)]
+/// What a piece of code does, in words.
+#[derive(Debug, PartialEq, Serialize)]
 pub(crate) struct Description {
     purpose: String,
-
-    /// One per block, in the order a depth-first walk meets them.
-    blocks: Vec<Words>,
+    steps: Vec<Step>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-struct Words {
-    /// A few words, for a flowchart box.
-    title: String,
-
-    /// One sentence.
+#[derive(Debug, PartialEq, Serialize)]
+struct Step {
     says: String,
 
-    /// Bookkeeping a reviewer can skip.
+    /// Where in the file this happens. Empty when the model named no
+    /// lines inside the code.
+    lines: Vec<Lines>,
+}
+
+/// The answer as the model writes it, before its lines are checked.
+#[derive(Deserialize)]
+struct Answer {
+    purpose: String,
+    steps: Vec<AnswerStep>,
+}
+
+#[derive(Deserialize)]
+struct AnswerStep {
+    says: String,
+
     #[serde(default)]
-    minor: bool,
+    lines: Vec<(u32, u32)>,
 }
 
-/// Asks the model to describe the function with this `source`, whose
-/// first line is `first_line`, and these `blocks`. Blocks for a while.
-pub(crate) fn describe(
-    model: &Model,
-    source: &str,
-    first_line: u32,
-    blocks: &[Block],
-) -> Result<Description, DescribeError> {
-    let mut listing = String::new();
-    let count = list(blocks, 0, 0, &mut listing);
+/// Asks the model to describe `source`, whose first line in its file is
+/// `first_line`. Blocks for a while.
+pub(crate) fn describe(model: &Model, source: &str, first_line: u32) -> Result<Description, DescribeError> {
+    let (numbered, last_line) = numbered(source, first_line);
+    let prompt = format!("{INSTRUCTIONS}\n\n{numbered}\n{REPLY_FORMAT}");
+    let answer = model.ask(&prompt, REASONING_TOKENS + ANSWER_TOKENS)?;
 
-    if count == 0 {
-        return Err(DescribeError::NoBlocks);
-    }
-
-    let prompt = format!(
-        "{INSTRUCTIONS}\n\nBlocks (indented = nested):\n{listing}\nFunction:\n{}\n{REPLY_FORMAT}",
-        numbered(source, first_line),
-    );
-    let answer_tokens = PURPOSE_TOKENS + TOKENS_PER_BLOCK * u32::try_from(count).unwrap_or(u32::MAX);
-    let budget = REASONING_TOKENS + answer_tokens;
-    let answer = model.ask(&prompt, budget)?;
-
-    parse(&answer, count)
+    parse(&answer, Lines {
+        start: first_line,
+        end: last_line,
+    })
 }
 
-/// Writes one line per block, e.g. `3:   guard lines 13-15`.
-/// Ids count up from `next`, depth first. Returns the next free id.
-fn list(blocks: &[Block], depth: usize, mut next: usize, out: &mut String) -> usize {
-    for block in blocks {
-        let kind = format!("{:?}", block.kind).to_lowercase();
-
-        // Writing to a String cannot fail.
-        let _ = writeln!(
-            out,
-            "{next}: {}{kind} lines {}-{}",
-            INDENT.repeat(depth),
-            block.start,
-            block.end,
-        );
-
-        next = list(&block.children, depth + 1, next + 1, out);
-    }
-
-    next
-}
-
-/// Prefixes each line with its number, so the model can match blocks to code.
-fn numbered(source: &str, first_line: u32) -> String {
+/// Prefixes each line with its number in the file, so the model can
+/// say where a step happens. Also returns the last line's number.
+fn numbered(source: &str, first_line: u32) -> (String, u32) {
     let mut text = String::new();
+    let mut last = first_line;
 
     for (line, number) in source.lines().zip(first_line..) {
+        // Writing to a String cannot fail.
         let _ = writeln!(text, "{number}: {line}");
+        last = number;
     }
 
-    text
+    (text, last)
 }
 
-/// Reads the answer, tolerating text or a code fence around the JSON.
-fn parse(answer: &str, want: usize) -> Result<Description, DescribeError> {
-    let bad = || DescribeError::BadAnswer(answer.chars().take(200).collect());
+/// Reads the answer, tolerating text or a code fence around the JSON,
+/// and keeps only the lines inside `span`.
+fn parse(answer: &str, span: Lines) -> Result<Description, DescribeError> {
+    let bad = || DescribeError::BadAnswer(answer.chars().take(QUOTED_CHARS).collect());
 
     let start = answer.find('{').ok_or_else(bad)?;
     let end = answer.rfind('}').ok_or_else(bad)?;
-    let description: Description = serde_json::from_str(&answer[start..=end]).map_err(|_| bad())?;
+    let answer: Answer = serde_json::from_str(&answer[start..=end]).map_err(|_| bad())?;
 
-    if description.blocks.len() != want {
-        return Err(DescribeError::WrongCount {
-            got: description.blocks.len(),
-            want,
-        });
+    if answer.steps.is_empty() {
+        return Err(DescribeError::NoSteps);
     }
 
-    Ok(description)
+    let steps = answer
+        .steps
+        .into_iter()
+        .map(|step| Step {
+            says: step.says,
+            lines: step.lines.into_iter().filter_map(|range| clip(range, span)).collect(),
+        })
+        .collect();
+
+    Ok(Description {
+        purpose: answer.purpose,
+        steps,
+    })
+}
+
+/// The part of a range the model named that lies inside the code.
+///
+/// e.g. 70..=80 in code spanning 74..=98 is 74..=80; 10..=20 is nothing.
+fn clip((first, last): (u32, u32), span: Lines) -> Option<Lines> {
+    let start = first.max(span.start);
+    let end = last.min(span.end);
+
+    (start <= end).then_some(Lines { start, end })
 }
 
 #[cfg(test)]
 mod tests {
-    use extract::BlockKind;
-
     use super::*;
 
-    fn block(kind: BlockKind, start: u32, end: u32, children: Vec<Block>) -> Block {
-        Block {
-            kind,
-            label: String::new(),
-            start,
-            end,
-            exit: None,
-            children,
-        }
-    }
+    const SPAN: Lines = Lines { start: 74, end: 98 };
 
     #[test]
-    fn lists_blocks_depth_first() {
-        let blocks = vec![
-            block(BlockKind::Step, 2, 3, Vec::new()),
-            block(BlockKind::Loop, 6, 8, vec![block(BlockKind::Guard, 7, 7, Vec::new())]),
-            block(BlockKind::Step, 9, 9, Vec::new()),
-        ];
-        let mut listing = String::new();
-
-        assert_eq!(list(&blocks, 0, 0, &mut listing), 4);
-        assert_eq!(
-            listing,
-            "0: step lines 2-3\n1: loop lines 6-8\n2:   guard lines 7-7\n3: step lines 9-9\n"
-        );
+    fn numbers_lines_from_the_first() {
+        assert_eq!(numbered("a\nb\n", 7), ("7: a\n8: b\n".to_string(), 8));
     }
 
     #[test]
     fn reads_an_answer_wrapped_in_a_fence() {
-        let answer = "```json\n{\"purpose\": \"p\", \"blocks\": [{\"id\": 0, \"title\": \"t\", \"says\": \"s\", \"minor\": true}]}\n```";
-        let description = parse(answer, 1).unwrap();
+        let answer = "```json\n{\"purpose\": \"p\", \"steps\": [{\"says\": \"s\", \"lines\": [[76, 89], [91, 95]]}]}\n```";
+        let description = parse(answer, SPAN).unwrap();
 
         assert_eq!(description.purpose, "p");
-        assert!(description.blocks[0].minor);
+        assert_eq!(description.steps[0].lines.len(), 2);
+        assert_eq!(description.steps[0].lines[1].end, 95);
     }
 
     #[test]
-    fn refuses_an_answer_missing_blocks() {
-        let answer = r#"{"purpose": "p", "blocks": []}"#;
+    fn keeps_only_lines_inside_the_code() {
+        let answer = r#"{"purpose": "p", "steps": [{"says": "s", "lines": [[70, 80], [10, 20], [99, 120]]}]}"#;
+        let description = parse(answer, SPAN).unwrap();
+        let lines = &description.steps[0].lines;
 
-        assert!(matches!(parse(answer, 2), Err(DescribeError::WrongCount { got: 0, want: 2 })));
+        assert_eq!(lines.len(), 1);
+        assert_eq!((lines[0].start, lines[0].end), (74, 80));
+    }
+
+    #[test]
+    fn refuses_an_answer_without_steps() {
+        let answer = r#"{"purpose": "p", "steps": []}"#;
+
+        assert!(matches!(parse(answer, SPAN), Err(DescribeError::NoSteps)));
     }
 
     #[test]
     fn refuses_an_answer_that_is_not_json() {
-        assert!(matches!(parse("I cannot help.", 1), Err(DescribeError::BadAnswer(_))));
+        assert!(matches!(parse("I cannot help.", SPAN), Err(DescribeError::BadAnswer(_))));
     }
 }

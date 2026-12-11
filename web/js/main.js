@@ -8,7 +8,7 @@
 //   [ and ] through a review's changes
 //   or a tour's stops, space to play them,
 //   s to show functions as summaries or code,
-//   f for the flowchart of the selected function;
+//   d to have the selected function or type explained
 //   with either on, the selected function is described in words
 
 import {
@@ -22,26 +22,23 @@ import {
 } from "./api.js";
 import { createCamera } from "./camera.js";
 import { layout, lineRegion, resize } from "./layout.js";
-import { createFlowPanel } from "./flowpanel.js";
+import { createExplainPanel } from "./explain.js";
 import { createRenderer } from "./render.js";
 import { describeStops, listStops, markReview } from "./review.js";
 import { createSidebar } from "./sidebar.js";
 import { el } from "./svg.js";
 import { buildTree } from "./tree.js";
-import { applyWords } from "./words.js";
 
 // Set on <body> while the jump modifier is held, to style jump targets.
 const JUMPING_CLASS = "jumping";
-
-const FUNCTION_KIND = "function";
 
 // Keys that step through the changes of a review, or a tour's stops.
 const NEXT_KEY = "]";
 const PREVIOUS_KEY = "[";
 const PLAY_KEY = " ";
 
-// Opens and closes the flowchart of the selected function.
-const CHART_KEY = "f";
+// Opens and closes the panel explaining the selected function or type.
+const EXPLAIN_KEY = "d";
 
 // Switches functions between their code and a summary of it.
 const SUMMARY_KEY = "s";
@@ -59,11 +56,17 @@ async function main() {
   const viewport = el("g", {});
   canvas.append(viewport);
 
-  // A click on a step of the flowchart flies to its lines in the code.
-  const flow = createFlowPanel(document.getElementById("flow"), fetchOutline, (node, block) => {
-    renderer.point(node, block);
-    camera.flyTo(node, lineRegion(node, block));
-  });
+  // A click on a step of the explanation shows its lines in the code.
+  const explain = createExplainPanel(
+    document.getElementById("explain"),
+    fetchDescription,
+    (node, ranges) => {
+      const [first] = ranges;
+
+      renderer.point(node, ranges);
+      camera.flyTo(node, first === undefined ? null : lineRegion(node, first));
+    },
+  );
 
   // Replaced as a whole when the server rebuilds the graph.
   let tree = null;
@@ -143,55 +146,7 @@ async function main() {
     selected = node;
     renderer.select(node);
     sidebar.select(node);
-    flow.follow(node);
-    tell(node);
-  }
-
-  // Whether functions show their summary in place of their code.
-  let summarizing = false;
-
-  // Gets `node` described in words, once, if a view that shows words is on.
-  // Only for the node being looked at: the model takes seconds per function.
-  //
-  //   select ──► outline ──► model ──► words on the blocks and the flowchart
-  async function tell(node) {
-    const wanted = summarizing || flow.isOpen();
-
-    if (!wanted || node.kind !== FUNCTION_KIND || node.told !== undefined || node.telling) {
-      return;
-    }
-
-    node.telling = true;
-    node.outline ??= await fetchOutline(node.span);
-
-    if (node.outline.length > 0) {
-      status.textContent = `describing ${node.name}…`;
-      await putInWords(node);
-    }
-
-    node.telling = false;
-  }
-
-  async function putInWords(node) {
-    try {
-      const { purpose, blocks } = await fetchDescription(node.span);
-
-      Object.assign(node, {
-        purpose,
-        told: applyWords(node.outline, blocks),
-        chart: undefined,
-      });
-      status.textContent = "";
-    } catch (error) {
-      status.textContent = `no description of ${node.name}: ${error.message}`;
-      return;
-    }
-
-    renderer.refresh(node);
-
-    if (node === selected) {
-      flow.follow(node);
-    }
+    explain.follow(node);
   }
 
   // Selects `node`, flies to it, and records it for back/forward.
@@ -251,7 +206,7 @@ async function main() {
     const region = isCode && lines !== null ? lineRegion(node, lines) : null;
 
     renderer.mark(node, { lines: null, changed: false });
-    renderer.point(node, isCode ? lines : null);
+    renderer.point(node, isCode && lines !== null ? [lines] : null);
     show(node);
     camera.flyTo(node, region);
     caption.textContent = say;
@@ -302,21 +257,14 @@ async function main() {
       step(-1);
     }
 
-    if (event.key === CHART_KEY) {
-      flow.toggle(selected);
+    if (event.key === EXPLAIN_KEY) {
+      explain.toggle(selected);
     }
 
     if (event.key === SUMMARY_KEY) {
-      summarizing = renderer.toggleSummary();
-
-      const showing = summarizing ? "summaries" : "code";
+      const showing = renderer.toggleSummary() ? "summaries" : "code";
 
       status.textContent = `functions show ${showing} · ${SUMMARY_KEY} to switch`;
-    }
-
-    // Either view just came on: put the selected function in words.
-    if ((event.key === CHART_KEY || event.key === SUMMARY_KEY) && selected !== null) {
-      tell(selected);
     }
 
     if (event.key === PLAY_KEY && stops.length > 0) {
@@ -369,9 +317,7 @@ async function main() {
         refs,
         source: undefined,
         outline: undefined,
-        chart: undefined,
-        told: undefined,
-        purpose: undefined,
+        description: undefined,
       });
       leaves.push(node);
     }

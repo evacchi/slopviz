@@ -191,9 +191,6 @@ main {
 
 .block.open > rect { fill: none; }
 
-/* What the function is for, in the model's words. */
-.block.purpose > rect { fill: none; stroke: none; }
-.block.purpose > .label { font-weight: 600; }
 .block.loop > rect { stroke: var(--accent); }
 .block.loop > .label { fill: var(--accent); }
 .block.branch > rect,
@@ -205,65 +202,76 @@ main {
 .block.changed > rect { fill: color-mix(in srgb, var(--diff) 22%, var(--block)); }
 .block.open.changed > rect { fill: none; stroke-width: 2px; }
 
-/* The flowchart of the selected function, over the right of the diagram. */
-#flow {
+/* What the selected node does, in words, over the right of the diagram. */
+#explain {
   position: absolute;
   top: 48px;
   right: 12px;
-  bottom: 12px;
-  width: 42%;
+  width: 34%;
+  max-height: calc(100% - 72px);
   display: none;
   flex-direction: column;
   border: 1px solid var(--stroke);
   border-radius: 8px;
   background: var(--panel);
   color: var(--text);
+  font: 14px/1.5 system-ui, sans-serif;
 }
 
-#flow.open {
+#explain.open {
   display: flex;
 }
 
-#flow .heading {
-  padding: 8px 12px;
-  line-height: 1.4;
+#explain .heading {
+  padding: 8px 14px;
   border-bottom: 1px solid var(--stroke);
+  font: 12px ui-monospace, SFMono-Regular, Menlo, monospace;
   opacity: 0.8;
 }
 
-#flow svg {
-  flex: 1;
-  min-height: 0;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+#explain .body {
+  padding: 4px 14px 10px;
+  overflow: auto;
 }
 
-#flow text {
-  fill: var(--text);
-  dominant-baseline: central;
+#explain .purpose {
+  font-weight: 600;
+  font-size: 15px;
 }
 
-#flow .block {
+#explain .note {
+  opacity: 0.7;
+}
+
+#explain ol {
+  margin: 0;
+  padding-left: 22px;
+}
+
+#explain li {
+  margin: 2px 0;
+  padding: 5px 8px;
+  border-radius: 6px;
   cursor: pointer;
 }
 
-/* The flowchart reuses the block colors. */
-.chart .block > rect,
-.chart .block > polygon {
-  fill: var(--block);
-  stroke: var(--stroke);
-  vector-effect: non-scaling-stroke;
+#explain li:hover {
+  background: var(--hover);
 }
 
-.chart .block.loop > rect { stroke: var(--accent); }
-.chart .block.branch > polygon { stroke: var(--syntax-keyword); }
-.chart .block.guard > polygon { stroke: var(--changed); stroke-dasharray: 4 3; }
-.chart .block.changed > rect,
-.chart .block.changed > polygon { fill: color-mix(in srgb, var(--diff) 22%, var(--block)); }
+#explain li.active {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
 
-.label.centered { text-anchor: middle; }
+/* Covers lines that differ from the revision under review. */
+#explain li.changed {
+  box-shadow: inset 3px 0 0 var(--diff);
+}
 
-#flow text.flow-label {
-  fill: var(--edge);
+#explain .where {
+  font: 11px ui-monospace, SFMono-Regular, Menlo, monospace;
+  opacity: 0.55;
+  white-space: nowrap;
 }
 
 /* Line metrics must match CODE in layout.js. */

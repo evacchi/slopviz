@@ -4,7 +4,7 @@
 //! GET  /graph                      nodes + edges (JSON)
 //! GET  /source?file=&start=&end=   source lines of a span (text)
 //! GET  /outline?file=&start=&end=  control flow of a function (JSON)
-//! GET  /describe?file=&start=&end= the same, in words, from the model (JSON)
+//! GET  /describe?file=&start=&end= that code in words, from the model (JSON)
 //! GET  /diff                       nodes changed since the base (JSON)
 //! GET  /tour                       the tour being played, or null (JSON)
 //! POST /events                     a Command from an agent
@@ -76,11 +76,11 @@ struct App {
     /// The tour being played, if any.
     tour: RwLock<Option<Tour>>,
 
-    /// Describes functions in words.
+    /// Describes code in words.
     model: Model,
 
     /// Descriptions already made, as JSON, by `description_key`.
-    /// Asking the model takes seconds; a function is asked about once.
+    /// Asking the model takes seconds; the same code is asked about once.
     descriptions: Mutex<HashMap<u64, String>>,
 
     /// Updates, already serialized.
@@ -240,7 +240,7 @@ async fn describe_json(
     }
 }
 
-/// The description of the function at `span`, as JSON: remembered, or
+/// The description of the code at `span`, as JSON: remembered, or
 /// asked of the model.
 ///
 /// ```text
@@ -249,14 +249,13 @@ async fn describe_json(
 /// ```
 fn described(app: &App, span: &Span) -> anyhow::Result<String> {
     let source = extract::read_source(&app.repo, span)?;
-    let key = description_key(app.model.name(), &source);
+    let key = description_key(app.model.name(), span, &source);
 
     if let Some(known) = app.descriptions.lock().ok().and_then(|known| known.get(&key).cloned()) {
         return Ok(known);
     }
 
-    let blocks = extract::outline(&app.repo, span)?;
-    let description = describe::describe(&app.model, &source, span.start, &blocks)?;
+    let description = describe::describe(&app.model, &source, span.start)?;
     let body = serde_json::to_string(&description)?;
 
     if let Ok(mut known) = app.descriptions.lock() {
@@ -266,12 +265,12 @@ fn described(app: &App, span: &Span) -> anyhow::Result<String> {
     Ok(body)
 }
 
-/// Changes when the code or the model does, and only then: a function
-/// that merely moved keeps its description.
-fn description_key(model: &str, source: &str) -> u64 {
+/// Changes when the code, its place in the file, or the model does:
+/// a description names lines, so code that moved is described again.
+fn description_key(model: &str, span: &Span, source: &str) -> u64 {
     let mut hasher = DefaultHasher::new();
 
-    (model, source).hash(&mut hasher);
+    (model, span.start, source).hash(&mut hasher);
 
     hasher.finish()
 }
