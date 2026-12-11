@@ -3,7 +3,6 @@
 
 const GRAPH_URL = "/graph";
 const SOURCE_URL = "/source";
-const OUTLINE_URL = "/outline";
 const DESCRIBE_URL = "/describe";
 const EVENTS_URL = "/events";
 const DIFF_URL = "/diff";
@@ -51,25 +50,54 @@ export async function fetchSource(span) {
   return response.text();
 }
 
-// The control flow of the function at `span`, as nested blocks, e.g.
-//   [{ kind: "loop", label: "for node in nodes", start: 12, end: 20,
-//      children: [{ kind: "guard", label: "…", exit: "continue", … }] }]
-export async function fetchOutline(span) {
-  const query = new URLSearchParams({
-    file: span.file,
-    start: span.start,
-    end: span.end,
-  });
-  const response = await get(`${OUTLINE_URL}?${query}`);
-
-  return response.json();
-}
-
-// The code at `span` in words, from the language model. Slow the first
-// time, so ask only for what the user is looking at.
+// The code at `span` in words, from the language model, e.g.
 //   { purpose: "Routes a command-line request.",
 //     steps: [{ says: "serve: run the server.", lines: [{ start: 76, end: 89 }] }] }
-export async function fetchDescription(span) {
+//
+// The model takes seconds, so the same code is asked about once, and
+// few questions are out at a time:
+//
+//   fetchDescription ──► asked before? ──yes──► the same promise
+//                             └─no──► wait for a free slot ──► GET
+export function fetchDescription(span) {
+  const key = `${span.file}:${span.start}:${span.end}`;
+
+  if (!asked.has(key)) {
+    const answer = whenFree(() => describe(span));
+
+    // A failure is not remembered: the next look asks again.
+    answer.catch(() => asked.delete(key));
+    asked.set(key, answer);
+  }
+
+  return asked.get(key);
+}
+
+// Descriptions asked for, answered or not, by span.
+const asked = new Map();
+
+// Questions to the model at a time, and those waiting for a slot.
+const MAX_ASKING = 3;
+const waiting = [];
+let asking = 0;
+
+// Runs `ask` once fewer than MAX_ASKING questions are out.
+async function whenFree(ask) {
+  if (asking >= MAX_ASKING) {
+    await new Promise((free) => waiting.push(free));
+  }
+
+  asking++;
+
+  try {
+    return await ask();
+  } finally {
+    asking--;
+    waiting.shift()?.();
+  }
+}
+
+async function describe(span) {
   const query = new URLSearchParams({
     file: span.file,
     start: span.start,

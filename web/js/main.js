@@ -15,7 +15,6 @@ import {
   fetchDescription,
   fetchDiff,
   fetchGraph,
-  fetchOutline,
   fetchSource,
   fetchTour,
   subscribe,
@@ -100,6 +99,16 @@ async function main() {
     return next;
   }
 
+  // Describes the code at `span` for a summary, saying why when it fails.
+  async function describeFor(span) {
+    try {
+      return await fetchDescription(span);
+    } catch (error) {
+      status.textContent = `no summary: ${error.message}`;
+      throw error;
+    }
+  }
+
   // Shows `next` in place of the current tree, keeping the edit marks.
   function mount(next) {
     const previous = nodes;
@@ -110,7 +119,7 @@ async function main() {
     plan();
 
     viewport.replaceChildren();
-    renderer = createRenderer(viewport, tree, { source: fetchSource, outline: fetchOutline });
+    renderer = createRenderer(viewport, tree, { source: fetchSource, description: describeFor });
     listTree();
   }
 
@@ -316,8 +325,8 @@ async function main() {
         span,
         refs,
         source: undefined,
-        outline: undefined,
         description: undefined,
+        undescribed: undefined,
       });
       leaves.push(node);
     }

@@ -1,174 +1,174 @@
-// Draws a function's control flow as nested blocks, in place of its
-// code. Blocks stack in source order; a row is one leaf block or one
-// container header.
+// Draws what a function does, in the language model's words, in place
+// of its code: its purpose, then its steps.
 //
-//   ┌ refresh_file ──────────────────┐
-//   │ let text = read(file)?      ⤴  │   step that may fail
-//   │ ┌ for node in in_file ───────┐ │   loop, open
-//   │ │ let Some(span) = …      ↻  │ │   guard that skips
-//   │ │ ▒▒ for reference in … ▒▒▒  │ │   loop, still closed
-//   │ └────────────────────────────┘ │
-//   │ Ok(moved)                   ⏎  │
-//   └────────────────────────────────┘
+//   ┌ refresh_file ──────────────────────┐
+//   │ Refreshes a file's items after an  │   purpose, bold
+//   │ edit and reports which moved.      │
+//   │ ┌────────────────────────────────┐ │
+//   │ │ 1. Read the file and group its │ │   a step, wrapped
+//   │ │    items by name.              │ │
+//   │ └────────────────────────────────┘ │
+//   │ ┌────────────────────────────────┐ │
+//   │ │ 2. Match each node to an item. │ │
+//   │ └────────────────────────────────┘ │
+//   └────────────────────────────────────┘
 //
-// A block folds several lines, so rows are taller than code lines and
-// readable from further out. A container opens once its rows are; until
-// then it is one box with one big label, like a closed module.
+// The box keeps the size of the code it replaces. The words take the
+// largest font that fits it, so a few sentences read from much further
+// out than the lines they stand for.
 
 import { CODE } from "./layout.js";
 import { el, text } from "./svg.js";
 
-// A label is legible once its row is this tall on screen, in px.
-const ROW_PX = 11;
+// The words are legible once their font is this tall on screen, in px.
+const FONT_PX = 7;
 
-// Sizes relative to a row's height.
-const FONT_RATIO = 0.55;
-const GAP_RATIO = 0.12;
-const INDENT_RATIO = 0.6;
-const PAD_RATIO = 0.35;
-
-// Monospace glyphs are ~0.6em wide.
+// Sizes relative to the font size. Monospace glyphs are ~0.6em wide.
 const GLYPH_RATIO = 0.6;
+const LINE_RATIO = 1.35;
+const GAP_RATIO = 0.5;
+const PAD_RATIO = 0.45;
+const CORNER_RATIO = 0.3;
 
-const ELLIPSIS = "…";
-const EXIT_MARKS = { return: "⏎", break: "⇥", continue: "↻", fail: "⤴" };
+// Narrower than this, wrapping leaves a word or two per line.
+const MIN_COLUMNS = 16;
 
-// Set on a block holding lines that differ, in a review.
+// Halvings of the font size range when fitting: plenty for sub-pixel.
+const FIT_ROUNDS = 16;
+
+// Set on a step covering lines that differ, in a review.
 const CHANGED_CLASS = "changed";
 
-// How to draw `blocks` at `scale` (screen px per unit of the node).
-// Null when no label would be legible yet.
-//
-// `key` changes exactly when the drawing would: redraw only then.
-export function planSummary(node, blocks, scale) {
-  const rows = countRows(blocks);
+// How to draw `description` in `node`'s box, or null when its words
+// would not be legible at `scale` (screen px per unit of the node).
+export function planSummary(node, description, scale) {
+  const plan = fit(node, description);
 
-  if (rows === 0) {
-    return null;
-  }
-
-  const rowHeight = (node.height - CODE.header - CODE.padding) / rows;
-  const rowPx = rowHeight * scale;
-  const tallest = Math.max(...blocks.map(countRow));
-
-  if (tallest * rowPx < ROW_PX) {
-    return null;
-  }
-
-  const open = [];
-  decide(blocks, rowPx, open);
-
-  return { rowHeight, rowPx, key: open.join("") };
+  return plan.fontSize * scale >= FONT_PX ? plan : null;
 }
 
-export function drawSummary(parent, node, blocks, plan) {
-  const frame = {
-    node,
-    rowHeight: plan.rowHeight,
-    rowPx: plan.rowPx,
-  };
+export function drawSummary(parent, node, plan) {
+  const { fontSize, width, purpose, steps } = plan;
+  const lineHeight = fontSize * LINE_RATIO;
+  const pad = fontSize * PAD_RATIO;
+  const x = CODE.padding;
+  let y = CODE.header;
 
-  drawBlocks(parent, blocks, frame, CODE.padding, CODE.header, node.width - 2 * CODE.padding);
-}
+  y = drawLines(parent, purpose, x, y, fontSize, "purpose");
 
-function countRows(blocks) {
-  return blocks.reduce((sum, block) => sum + countRow(block), 0);
-}
+  for (const step of steps) {
+    y += fontSize * GAP_RATIO;
 
-// A container takes a header row, then its children's rows.
-function countRow(block) {
-  return 1 + countRows(block.children ?? []);
-}
+    const group = el("g", { class: "block step" });
+    const height = step.lines.length * lineHeight + 2 * pad;
 
-// A container is open when its tallest child has a legible label.
-function isOpen(block, rowPx) {
-  const children = block.children ?? [];
-
-  if (children.length === 0) {
-    return false;
-  }
-
-  return Math.max(...children.map(countRow)) * rowPx >= ROW_PX;
-}
-
-// Records, in drawing order, which containers are open.
-function decide(blocks, rowPx, open) {
-  for (const block of blocks) {
-    if ((block.children ?? []).length === 0) {
-      continue;
-    }
-
-    const opened = isOpen(block, rowPx);
-    open.push(opened ? "1" : "0");
-
-    if (opened) {
-      decide(block.children, rowPx, open);
-    }
-  }
-}
-
-function drawBlocks(parent, blocks, frame, x, y, width) {
-  const { rowHeight, rowPx } = frame;
-  const gap = rowHeight * GAP_RATIO;
-  let top = y;
-
-  for (const block of blocks) {
-    const height = countRow(block) * rowHeight;
-    const group = el("g", { class: `block ${block.kind}` });
-
-    if (block.exit !== undefined) {
-      group.classList.add(`exit-${block.exit}`);
-    }
-
-    if (isChanged(block, frame.node)) {
+    if (isChanged(step.of, node)) {
       group.classList.add(CHANGED_CLASS);
     }
 
-    group.append(el("rect", { x, y: top, width, height: height - gap, rx: rowHeight * GAP_RATIO }));
+    group.append(el("rect", { x, y, width, height, rx: fontSize * CORNER_RATIO }));
+    drawLines(group, step.lines, x + pad, y + pad, fontSize, "label");
     parent.append(group);
 
-    if (isOpen(block, rowPx)) {
-      const indent = rowHeight * INDENT_RATIO;
+    y += height;
+  }
+}
 
-      group.classList.add("open");
-      group.append(drawLabel(block, x, top, width, rowHeight, rowHeight));
-      drawBlocks(group, block.children, frame, x + indent, top + rowHeight, width - indent - gap);
+// The largest font at which the words fit the box, by bisection:
+// a larger font always needs more room.
+function fit(node, description) {
+  const width = node.width - 2 * CODE.padding;
+  const height = node.height - CODE.header - CODE.padding;
+  let small = 0;
+  let large = height;
+  let best = wrapAll(description, width, Number.EPSILON);
+
+  for (let round = 0; round < FIT_ROUNDS; round++) {
+    const fontSize = (small + large) / 2;
+    const plan = wrapAll(description, width, fontSize);
+
+    if (plan !== null && plan.height <= height) {
+      best = plan;
+      small = fontSize;
     } else {
-      group.append(drawLabel(block, x, top, width, height - gap, rowHeight));
+      large = fontSize;
+    }
+  }
+
+  return best;
+}
+
+// The words wrapped at `fontSize`, and the height they take. Null when
+// the box is too narrow for that font.
+function wrapAll(description, width, fontSize) {
+  const pad = fontSize * PAD_RATIO;
+  const columns = Math.floor(width / (fontSize * GLYPH_RATIO));
+  const stepColumns = Math.floor((width - 2 * pad) / (fontSize * GLYPH_RATIO));
+
+  if (stepColumns < MIN_COLUMNS) {
+    return null;
+  }
+
+  const lineHeight = fontSize * LINE_RATIO;
+  const purpose = wrap(description.purpose, columns, "");
+  const steps = description.steps.map((step, index) => ({
+    of: step,
+    lines: wrap(step.says, stepColumns, `${index + 1}. `),
+  }));
+  const stepsHeight = steps.reduce(
+    (sum, step) => sum + fontSize * GAP_RATIO + step.lines.length * lineHeight + 2 * pad,
+    0,
+  );
+
+  return { fontSize, width, purpose, steps, height: purpose.length * lineHeight + stepsHeight };
+}
+
+// Breaks `words` into lines of at most `columns` characters. `lead`
+// starts the first line; the others are indented by its width.
+//   wrap("Read the file and parse it.", 14, "1. ")
+//   is ["1. Read the", "   file and", "   parse it."]
+function wrap(words, columns, lead) {
+  const indent = " ".repeat(lead.length);
+  const lines = [];
+  let line = lead;
+
+  for (const word of words.split(/\s+/)) {
+    const isEmpty = line.length === lead.length;
+
+    if (!isEmpty && line.length + 1 + word.length > columns) {
+      lines.push(line);
+      line = indent;
     }
 
-    top += height;
+    line += line.length === lead.length ? word : ` ${word}`;
   }
+
+  lines.push(line);
+
+  return lines;
 }
 
-// Left-aligned. A closed container's label grows with its box; a label
-// too long for its row is cut, since shrinking it would make it unreadable.
-function drawLabel(block, x, y, width, height, rowHeight) {
-  const mark = EXIT_MARKS[block.exit] ?? "";
-  const pad = rowHeight * PAD_RATIO;
-  const room = width - 2 * pad;
-  const rowFont = rowHeight * FONT_RATIO;
-  const fitted = room / ((block.label.length + mark.length + 1) * GLYPH_RATIO);
-  const fontSize = Math.max(rowFont, Math.min(height * FONT_RATIO, fitted));
-  const fits = Math.floor(room / (fontSize * GLYPH_RATIO)) - mark.length - 1;
+// Draws `lines` downwards from `y`. Returns where the next thing goes.
+function drawLines(parent, lines, x, y, fontSize, className) {
+  const lineHeight = fontSize * LINE_RATIO;
 
-  return text(`${cut(block.label, fits)} ${mark}`, {
-    class: "label",
-    x: x + pad,
-    y: y + height / 2,
-    "font-size": fontSize,
+  lines.forEach((line, index) => {
+    const attrs = {
+      class: className,
+      x,
+      y: y + (index + 0.5) * lineHeight,
+      "font-size": fontSize,
+      "xml:space": "preserve",
+    };
+
+    parent.append(text(line, attrs));
   });
+
+  return y + lines.length * lineHeight;
 }
 
-// e.g. cut("let text = read(file)?;", 10) is "let text …"
-function cut(label, length) {
-  if (label.length <= length) {
-    return label;
-  }
-
-  return `${label.slice(0, Math.max(0, length - 1))}${ELLIPSIS}`;
-}
-
-function isChanged(block, node) {
-  return (node.diff ?? []).some((lines) => lines.start <= block.end && block.start <= lines.end);
+function isChanged(step, node) {
+  return step.lines.some((lines) =>
+    (node.diff ?? []).some((changed) => changed.start <= lines.end && lines.start <= changed.end),
+  );
 }

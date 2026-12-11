@@ -1,7 +1,7 @@
 // Level-of-detail renderer. The layout is fixed; zooming only decides
 // which nodes are open, i.e. have their content in the DOM.
 // A container's content is its children. A function's is its code or,
-// when summaries are on, its control flow as nested blocks.
+// when summaries are on, what it does in the language model's words.
 //
 //   closed:  ┌─────────┐      open:  ┌ swim ───────┐
 //            │  swim   │             │ ┌──┐  ┌──┐  │
@@ -35,7 +35,14 @@ const CODE_DETAIL = "code";
 const SUMMARY_DETAIL = "summary";
 
 // A function is asked for its summary once it is this tall on screen, in px.
-const SUMMARY_PX = 40;
+// The model takes seconds per function: do not ask for specks.
+const SUMMARY_PX = 80;
+
+// Shorter functions read faster as code than as a summary.
+const SUMMARY_LINES = 6;
+
+const WAITING = "…";
+const WAITING_RATIO = 3;
 
 // Whether functions show their summary in place of their code.
 // Shared by every renderer, so it survives a reload of the graph.
@@ -53,7 +60,7 @@ const MAX_CORNER = 6;
 const HEAD_PATH = "M 0 0 L -7 -3 L -7 3 z";
 
 // `load.source(span)` resolves to the text of a function's body,
-// `load.outline(span)` to its control flow as nested blocks.
+// `load.description(span)` to what it does, in words.
 export function createRenderer(viewport, root, load) {
   setAbsolute(root, 0, 0, 1);
   root.x = 0;
@@ -213,10 +220,6 @@ function visit(node, view, load) {
     return;
   }
 
-  if (detail === SUMMARY_DETAIL) {
-    refreshSummary(node, view);
-  }
-
   for (const child of node.children) {
     visit(child, view, load);
   }
@@ -244,13 +247,19 @@ function detailOf(node, view) {
   return CODE.lineHeight * scale >= CODE_LINE_PX ? CODE_DETAIL : null;
 }
 
-// Until its outline is known, a function is assumed to have a summary.
+// Until its description is known, a function is assumed to have a summary.
 function hasSummary(node, scale) {
-  if (node.kind !== FUNCTION_KIND || node.height * scale < SUMMARY_PX) {
+  const lines = node.span.end - node.span.start + 1;
+
+  if (node.kind !== FUNCTION_KIND || lines < SUMMARY_LINES || node.undescribed) {
     return false;
   }
 
-  return node.outline === undefined || planSummary(node, node.outline, scale) !== null;
+  if (node.height * scale < SUMMARY_PX) {
+    return false;
+  }
+
+  return node.description === undefined || planSummary(node, node.description, scale) !== null;
 }
 
 function hasCode(node) {
@@ -310,7 +319,6 @@ function forget(node) {
   node.open = false;
   node.content = null;
   node.detail = null;
-  node.summaryKey = null;
 
   for (const child of node.children) {
     child.group = null;
@@ -329,40 +337,42 @@ async function showCode(node, content, loadSource) {
   drawCode(content, node, node.source);
 }
 
-// Fetches the outline once, then draws it if the node is still open.
+// Asks for the description once, then draws it if the node is still open.
 async function showSummary(node, content, view, load) {
-  node.outline ??= await load.outline(node.span);
+  content.append(drawWaiting(node));
+
+  try {
+    node.description ??= await load.description(node.span);
+  } catch {
+    // The loader reports why. Its code or title instead.
+    node.undescribed = true;
+  }
 
   if (node.content !== content) {
     return;
   }
 
-  // Nothing to summarize, e.g. an empty function: its code or title instead.
-  if (planSummary(node, node.outline, node.absScale * view.k) === null) {
+  const plan = node.undescribed ? null : planSummary(node, node.description, node.absScale * view.k);
+
+  // No words, or not legible in this box: its code or title instead.
+  if (plan === null) {
     close(node);
     visit(node, view, load);
     return;
   }
 
-  refreshSummary(node, view);
+  content.replaceChildren();
+  drawSummary(content, node, plan);
 }
 
-// Draws the summary again when zooming opened or closed one of its blocks.
-function refreshSummary(node, view) {
-  if (node.outline === undefined) {
-    return;
-  }
-
-  const plan = planSummary(node, node.outline, node.absScale * view.k);
-
-  // Nothing legible anymore: the next visit closes it.
-  if (plan === null || plan.key === node.summaryKey) {
-    return;
-  }
-
-  node.summaryKey = plan.key;
-  node.content.replaceChildren();
-  drawSummary(node.content, node, node.outline, plan);
+// Shown in a function's box while the model is asked about it.
+function drawWaiting(node) {
+  return text(WAITING, {
+    class: "waiting",
+    x: node.width / 2,
+    y: node.height / 2,
+    "font-size": Math.min(node.height * TITLE_HEIGHT_RATIO, CODE.fontSize * WAITING_RATIO),
+  });
 }
 
 function drawNode(node) {

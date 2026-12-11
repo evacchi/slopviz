@@ -182,7 +182,11 @@ main {
   opacity: 0.75;
 }
 
-/* A function's control flow, between its title and its code. */
+/* What a function does, in words, in place of its code. */
+.purpose { font-weight: 600; }
+.waiting { text-anchor: middle; opacity: 0.5; }
+
+
 .block > rect {
   fill: var(--block);
   stroke: var(--stroke);
