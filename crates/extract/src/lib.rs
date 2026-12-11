@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::{env, io, process};
 
-pub use graph::{Edge, EdgeKind, Graph, Node, NodeKind, Span};
+pub use graph::{Edge, EdgeKind, Graph, Node, NodeKind, Reference, Span};
 
 use graph::{ID_SEPARATOR, ROOT_ID};
 use source::Sources;
@@ -67,6 +67,7 @@ pub fn extract(repo: &Path, source: IndexSource) -> Result<Graph, Error> {
             name: workspace.name,
             parent: None,
             span: None,
+            refs: Vec::new(),
         }],
         edges: Vec::new(),
     };
@@ -112,15 +113,17 @@ fn add_crates(graph: &mut Graph, crates: Vec<cargo::Crate>) {
             name: krate.name,
             parent: Some(ROOT_ID.to_string()),
             span: None,
+            refs: Vec::new(),
         });
     }
 }
 
-/// Hangs modules and functions under the crates, then links the calls.
+/// Hangs modules and functions under the crates, then links the references.
 fn add_code(graph: &mut Graph, index: scip::Index, sources: &mut Sources) {
     // Seeded with the crates: third-party functions have no parent here.
     let mut containers: HashSet<String> = graph.nodes.iter().map(|n| n.id.clone()).collect();
-    let mut ids: HashMap<String, String> = HashMap::new();
+    // Symbol -> position of its node in `graph.nodes`.
+    let mut positions: HashMap<String, usize> = HashMap::new();
 
     for function in index.functions {
         let Some(path) = symbol::parse(&function.symbol) else {
@@ -136,24 +139,42 @@ fn add_code(graph: &mut Graph, index: scip::Index, sources: &mut Sources) {
         let cols = sources.cols(&function.span);
 
         graph.nodes.push(Node {
-            id: id.clone(),
+            id,
             kind: NodeKind::Function,
             name: label(&path.item, &function.name),
             parent: Some(parent),
             span: Some(Span { cols, ..function.span }),
+            refs: Vec::new(),
         });
-        ids.insert(function.symbol, id);
+        positions.insert(function.symbol, graph.nodes.len() - 1);
     }
 
-    for call in index.calls {
-        let (Some(from), Some(to)) = (ids.get(&call.caller), ids.get(&call.callee)) else {
+    let mut linked: HashSet<(usize, usize)> = HashSet::new();
+
+    for reference in index.references {
+        let (Some(&from), Some(&to)) = (
+            positions.get(&reference.caller),
+            positions.get(&reference.callee),
+        ) else {
             continue;
         };
 
-        graph.edges.push(Edge {
-            from: from.clone(),
-            to: to.clone(),
-            kind: EdgeKind::Calls,
+        let to_id = graph.nodes[to].id.clone();
+
+        // Many references between two functions still make one edge.
+        if linked.insert((from, to)) {
+            graph.edges.push(Edge {
+                from: graph.nodes[from].id.clone(),
+                to: to_id.clone(),
+                kind: EdgeKind::Calls,
+            });
+        }
+
+        graph.nodes[from].refs.push(Reference {
+            line: reference.line,
+            start: reference.start,
+            end: reference.end,
+            to: to_id,
         });
     }
 }
@@ -174,6 +195,7 @@ fn add_modules(graph: &mut Graph, containers: &mut HashSet<String>, path: &symbo
                 name: module.clone(),
                 parent: Some(parent),
                 span: None,
+                refs: Vec::new(),
             });
         }
 
@@ -230,6 +252,7 @@ fn group_loose(graph: &mut Graph) {
             name: name.to_string(),
             parent: Some(parent.clone()),
             span: None,
+            refs: Vec::new(),
         });
         node.parent = Some(id);
     }

@@ -7,9 +7,12 @@
 //            └─────────┘             │ └──┘─►└──┘  │
 //                                    └─────────────┘
 
+import { drawCode } from "./code.js";
 import { CODE } from "./layout.js";
+import { el, text } from "./svg.js";
 
-const SVG_NS = "http://www.w3.org/2000/svg";
+// SVG group -> the node it draws, to resolve clicks.
+const owners = new WeakMap();
 
 // A container opens once it is this big on screen (sqrt of its area, px).
 const OPEN_PX = 420;
@@ -51,7 +54,26 @@ export function createRenderer(viewport, root, loadSource) {
     visit(root, view, loadSource);
   }
 
-  return { update };
+  let selected = null;
+
+  // Outlines `node`. Survives the node being redrawn.
+  function select(node) {
+    if (selected !== null) {
+      selected.selected = false;
+      selected.group?.classList.remove("selected");
+    }
+
+    selected = node;
+    node.selected = true;
+    node.group?.classList.add("selected");
+  }
+
+  // The innermost node drawn under a DOM element, if any.
+  function nodeAt(element) {
+    return owners.get(element.closest(".node")) ?? null;
+  }
+
+  return { update, select, nodeAt };
 }
 
 // Absolute positions let visibility checks skip the DOM.
@@ -166,21 +188,7 @@ async function showCode(node, content, loadSource) {
     return;
   }
 
-  const lines = node.source.split("\n");
-
-  for (const [i, line] of lines.entries()) {
-    const y = CODE.header + (i + 0.5) * CODE.lineHeight;
-    const number = String(node.span.start + i).padStart(CODE.gutter - 2);
-
-    content.append(text(number, { class: "line-number", x: CODE.padding, y }));
-    content.append(
-      text(line, {
-        class: "code",
-        x: CODE.padding + CODE.gutter * CODE.charWidth,
-        y,
-      }),
-    );
-  }
+  drawCode(content, node, node.source);
 }
 
 function drawNode(node) {
@@ -197,6 +205,11 @@ function drawNode(node) {
     group.append(drawHeader(node));
   }
 
+  if (node.selected) {
+    group.classList.add("selected");
+  }
+
+  owners.set(group, node);
   node.group = group;
 
   return group;
@@ -255,19 +268,3 @@ function drawRoute(parent, points) {
   parent.append(anchor);
 }
 
-function text(content, attrs) {
-  const element = el("text", attrs);
-  element.textContent = content;
-
-  return element;
-}
-
-function el(tag, attrs) {
-  const element = document.createElementNS(SVG_NS, tag);
-
-  for (const [name, value] of Object.entries(attrs)) {
-    element.setAttribute(name, value);
-  }
-
-  return element;
-}

@@ -9,6 +9,18 @@
   --module: light-dark(#e2e9f2, #272d35);
   --function: light-dark(#ffffff, #323a45);
 
+  --accent: light-dark(#2563eb, #6ea8fe);
+  --panel: light-dark(#f1f3f5, #1b1e23);
+  --hover: light-dark(#e3e7ec, #262b32);
+
+  --syntax-keyword: light-dark(#a626a4, #c678dd);
+  --syntax-string: light-dark(#3f8a3e, #98c379);
+  --syntax-comment: light-dark(#8e9097, #7f848e);
+  --syntax-number: light-dark(#986801, #d19a66);
+  --syntax-function: light-dark(#2f66d0, #61afef);
+  --syntax-type: light-dark(#b07400, #e5c07b);
+  --syntax-meta: light-dark(#0e7c86, #56b6c2);
+
   /* Zoom factor (--k) and nesting scale (--s), set by the renderer. */
   --k: 1;
   --s: 1;
@@ -20,6 +32,72 @@ html, body {
   background: var(--bg);
 }
 
+body {
+  display: flex;
+  font: 13px ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+main {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+#sidebar {
+  width: 280px;
+  flex: none;
+  overflow: auto;
+  padding: 8px 0;
+  border-right: 1px solid var(--stroke);
+  background: var(--panel);
+  color: var(--text);
+  user-select: none;
+}
+
+#sidebar ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+#sidebar ul ul {
+  display: none;
+  padding-left: 14px;
+}
+
+#sidebar li.expanded > ul {
+  display: block;
+}
+
+#sidebar .row {
+  display: flex;
+  padding: 2px 8px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+#sidebar .row:hover {
+  background: var(--hover);
+}
+
+#sidebar .row.selected {
+  background: var(--accent);
+  color: white;
+}
+
+#sidebar .caret {
+  width: 14px;
+  flex: none;
+  opacity: 0.6;
+}
+
+#sidebar .caret::before { content: "▸"; }
+#sidebar li.expanded > .row > .caret::before { content: "▾"; }
+#sidebar li.leaf > .row > .caret::before { content: ""; }
+
+#sidebar .row.function { opacity: 0.85; }
+#sidebar .row.file { font-style: italic; }
+
 #canvas {
   display: block;
   width: 100%;
@@ -29,11 +107,10 @@ html, body {
 }
 
 #status {
-  position: fixed;
+  position: absolute;
   left: 12px;
   bottom: 10px;
   color: var(--text);
-  font: 12px ui-monospace, SFMono-Regular, Menlo, monospace;
   opacity: 0.7;
 }
 
@@ -79,6 +156,35 @@ html, body {
 
 .node text.line-number {
   opacity: 0.4;
+}
+
+.node.selected > rect {
+  stroke: var(--accent);
+  stroke-width: 2.5px;
+}
+
+.code .hljs-keyword,
+.code .hljs-literal { fill: var(--syntax-keyword); }
+.code .hljs-string,
+.code .hljs-char { fill: var(--syntax-string); }
+.code .hljs-comment { fill: var(--syntax-comment); font-style: italic; }
+.code .hljs-number { fill: var(--syntax-number); }
+.code .hljs-title,
+.code .hljs-function { fill: var(--syntax-function); }
+.code .hljs-type,
+.code .hljs-built_in { fill: var(--syntax-type); }
+.code .hljs-meta,
+.code .hljs-symbol,
+.code .hljs-variable { fill: var(--syntax-meta); }
+
+/* Jump targets show only while the modifier is held, like an IDE. */
+.jumping .ref {
+  cursor: pointer;
+}
+
+.jumping .ref:hover {
+  fill: var(--accent);
+  text-decoration: underline;
 }
 
 .edge {

@@ -33,6 +33,24 @@ pub struct Node {
     pub name: String,
     pub parent: Option<String>,
     pub span: Option<Span>,
+
+    /// Places in this node's code that name another node.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub refs: Vec<Reference>,
+}
+
+/// A jump target inside a node's code, e.g. the `bar` in `foo.bar()`.
+#[derive(Debug, Serialize)]
+pub struct Reference {
+    /// 1-based line in the file.
+    pub line: u32,
+
+    /// 0-based columns of the name, end exclusive.
+    pub start: u32,
+    pub end: u32,
+
+    /// Id of the node being named.
+    pub to: String,
 }
 
 /// Where a node lives in the source. Lines are 1-based and inclusive.

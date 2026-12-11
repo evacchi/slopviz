@@ -1,8 +1,8 @@
 //! Driver for the SCIP index. Runs rust-analyzer and decodes its output,
-//! so the rest of the crate sees functions and calls, not protobuf.
+//! so the rest of the crate sees functions and references, not protobuf.
 //!
 //! ```text
-//! rust-analyzer scip ──► index.scip ──► Index { functions, calls }
+//! rust-analyzer scip ──► index.scip ──► Index { functions, references }
 //! ```
 
 use std::collections::{HashMap, HashSet};
@@ -22,7 +22,8 @@ const FUNCTION_KINDS: [Kind; 3] = [Kind::Function, Kind::Method, Kind::StaticMet
 
 pub(crate) struct Index {
     pub(crate) functions: Vec<Function>,
-    pub(crate) calls: Vec<Call>,
+    /// In source order.
+    pub(crate) references: Vec<Reference>,
 }
 
 pub(crate) struct Function {
@@ -33,11 +34,15 @@ pub(crate) struct Function {
     pub(crate) span: Span,
 }
 
-/// A reference to `callee` from inside the body of `caller`.
-#[derive(PartialEq, Eq, Hash)]
-pub(crate) struct Call {
+/// A mention of `callee` inside the body of `caller`.
+pub(crate) struct Reference {
     pub(crate) caller: String,
     pub(crate) callee: String,
+
+    /// 1-based line, then 0-based columns of the name, end exclusive.
+    pub(crate) line: u32,
+    pub(crate) start: u32,
+    pub(crate) end: u32,
 }
 
 /// Indexes `repo` into `out`.
@@ -65,14 +70,14 @@ pub(crate) fn load(path: &Path) -> Result<Index, Error> {
     let functions = functions(&raw.documents);
     let known: HashSet<&str> = functions.iter().map(|f| f.symbol.as_str()).collect();
 
-    let mut calls = HashSet::new();
+    let mut references = Vec::new();
 
     for document in &raw.documents {
-        collect_calls(document, &known, &mut calls);
+        collect_references(document, &known, &mut references);
     }
 
     Ok(Index {
-        calls: calls.into_iter().collect(),
+        references,
         functions,
     })
 }
@@ -127,7 +132,7 @@ fn function_names(documents: &[Document]) -> HashMap<&str, &str> {
         .collect()
 }
 
-fn collect_calls(document: &Document, known: &HashSet<&str>, calls: &mut HashSet<Call>) {
+fn collect_references(document: &Document, known: &HashSet<&str>, references: &mut Vec<Reference>) {
     let bodies: Vec<(Span, &str)> = document
         .occurrences
         .iter()
@@ -141,9 +146,18 @@ fn collect_calls(document: &Document, known: &HashSet<&str>, calls: &mut HashSet
             continue;
         }
 
-        let Some(line) = lines(&occurrence.range).map(|(start, _)| start) else {
+        // A name sits on one line; anything else is not a jump target.
+        let [line, start, end] = occurrence.range[..] else {
             continue;
         };
+
+        let (Ok(line), Ok(start), Ok(end)) =
+            (u32::try_from(line), u32::try_from(start), u32::try_from(end))
+        else {
+            continue;
+        };
+
+        let line = line + 1;
 
         let Some(caller) = enclosing(&bodies, line) else {
             continue;
@@ -153,9 +167,12 @@ fn collect_calls(document: &Document, known: &HashSet<&str>, calls: &mut HashSet
             continue;
         }
 
-        calls.insert(Call {
+        references.push(Reference {
             caller: caller.to_string(),
             callee: occurrence.symbol.clone(),
+            line,
+            start,
+            end,
         });
     }
 }
