@@ -10,7 +10,9 @@
 //! ```
 
 mod client;
+mod describe;
 mod events;
+mod model;
 mod serve;
 mod tour;
 
@@ -20,6 +22,7 @@ use clap::{Parser, Subcommand};
 use extract::IndexSource;
 
 use events::{Command, Lines};
+use model::Model;
 
 const LINES_SEPARATOR: char = '-';
 
@@ -42,6 +45,14 @@ enum Action {
         /// Start reviewing the changes since this revision, e.g. `main`.
         #[arg(long)]
         diff: Option<String>,
+
+        /// Chat completions endpoint of the model that describes functions.
+        #[arg(long, default_value = model::DEFAULT_URL)]
+        describe_url: String,
+
+        /// The model that describes functions. Must be a `rits/` one.
+        #[arg(long, default_value = model::DEFAULT_MODEL)]
+        describe_model: String,
     },
 
     /// Fly the viewer to a node, e.g. `swim::node`.
@@ -78,13 +89,21 @@ enum Action {
 
 fn main() -> anyhow::Result<()> {
     match Cli::parse().action {
-        Action::Serve { repo, index, diff } => {
+        Action::Serve {
+            repo,
+            index,
+            diff,
+            describe_url,
+            describe_model,
+        } => {
             let source = match index {
                 Some(path) => IndexSource::File(path),
                 None => IndexSource::Generate,
             };
 
-            tokio::runtime::Runtime::new()?.block_on(serve::run(repo, source, diff))
+            let model = Model::new(describe_url, describe_model)?;
+
+            tokio::runtime::Runtime::new()?.block_on(serve::run(repo, source, diff, model))
         }
 
         Action::Focus { id, say } => client::send(&Command::Focus { id, say }),

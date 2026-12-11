@@ -190,6 +190,10 @@ main {
 }
 
 .block.open > rect { fill: none; }
+
+/* What the function is for, in the model's words. */
+.block.purpose > rect { fill: none; stroke: none; }
+.block.purpose > .label { font-weight: 600; }
 .block.loop > rect { stroke: var(--accent); }
 .block.loop > .label { fill: var(--accent); }
 .block.branch > rect,
@@ -222,6 +226,7 @@ main {
 
 #flow .heading {
   padding: 8px 12px;
+  line-height: 1.4;
   border-bottom: 1px solid var(--stroke);
   opacity: 0.8;
 }

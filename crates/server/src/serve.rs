@@ -4,6 +4,7 @@
 //! GET  /graph                      nodes + edges (JSON)
 //! GET  /source?file=&start=&end=   source lines of a span (text)
 //! GET  /outline?file=&start=&end=  control flow of a function (JSON)
+//! GET  /describe?file=&start=&end= the same, in words, from the model (JSON)
 //! GET  /diff                       nodes changed since the base (JSON)
 //! GET  /tour                       the tour being played, or null (JSON)
 //! POST /events                     a Command from an agent
@@ -11,10 +12,12 @@
 //! GET  /*                          viewer files from web/
 //! ```
 
+use std::collections::HashMap;
 use std::convert::Infallible;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use axum::extract::{Query, State};
@@ -32,7 +35,9 @@ use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::{Stream, StreamExt};
 use tower_http::services::ServeDir;
 
+use crate::describe;
 use crate::events::{Command, Moved, Update};
+use crate::model::Model;
 use crate::tour::{Playlist, Tour};
 
 pub(crate) const PORT: u16 = 7878;
@@ -41,6 +46,7 @@ pub(crate) const EVENTS_ROUTE: &str = "/events";
 const GRAPH_ROUTE: &str = "/graph";
 const SOURCE_ROUTE: &str = "/source";
 const OUTLINE_ROUTE: &str = "/outline";
+const DESCRIBE_ROUTE: &str = "/describe";
 const DIFF_ROUTE: &str = "/diff";
 const TOUR_ROUTE: &str = "/tour";
 
@@ -70,6 +76,13 @@ struct App {
     /// The tour being played, if any.
     tour: RwLock<Option<Tour>>,
 
+    /// Describes functions in words.
+    model: Model,
+
+    /// Descriptions already made, as JSON, by `description_key`.
+    /// Asking the model takes seconds; a function is asked about once.
+    descriptions: Mutex<HashMap<u64, String>>,
+
     /// Updates, already serialized.
     updates: broadcast::Sender<String>,
 
@@ -88,6 +101,7 @@ pub(crate) async fn run(
     repo: PathBuf,
     source: IndexSource,
     base: Option<String>,
+    model: Model,
 ) -> anyhow::Result<()> {
     // Canonical, so absolute paths sent by agents can be made relative.
     let repo = repo.canonicalize()?;
@@ -105,6 +119,8 @@ pub(crate) async fn run(
         graph: RwLock::new(graph),
         base: RwLock::new(base),
         tour: RwLock::new(None),
+        model,
+        descriptions: Mutex::new(HashMap::new()),
         updates,
         stale: Notify::new(),
     });
@@ -115,6 +131,7 @@ pub(crate) async fn run(
         .route(GRAPH_ROUTE, get(graph_json))
         .route(SOURCE_ROUTE, get(source_text))
         .route(OUTLINE_ROUTE, get(outline_json))
+        .route(DESCRIBE_ROUTE, get(describe_json))
         .route(DIFF_ROUTE, get(diff_json))
         .route(TOUR_ROUTE, get(tour_json))
         .route(EVENTS_ROUTE, get(subscribe).post(publish))
@@ -206,6 +223,57 @@ async fn outline_json(
     extract::outline(&app.repo, &span)
         .map(Json)
         .map_err(|_| StatusCode::NOT_FOUND)
+}
+
+async fn describe_json(
+    State(app): State<Arc<App>>,
+    Query(span): Query<Span>,
+) -> Result<impl IntoResponse, (StatusCode, String)> {
+    // Off the async threads: the model takes seconds to answer.
+    let described = tokio::task::spawn_blocking(move || described(&app, &span))
+        .await
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+
+    match described {
+        Ok(body) => Ok(([(header::CONTENT_TYPE, JSON)], body)),
+        Err(error) => Err((StatusCode::BAD_GATEWAY, error.to_string())),
+    }
+}
+
+/// The description of the function at `span`, as JSON: remembered, or
+/// asked of the model.
+///
+/// ```text
+/// source ──► key ──► known? ──yes──► JSON
+///                      └─no──► model ──► remember ──► JSON
+/// ```
+fn described(app: &App, span: &Span) -> anyhow::Result<String> {
+    let source = extract::read_source(&app.repo, span)?;
+    let key = description_key(app.model.name(), &source);
+
+    if let Some(known) = app.descriptions.lock().ok().and_then(|known| known.get(&key).cloned()) {
+        return Ok(known);
+    }
+
+    let blocks = extract::outline(&app.repo, span)?;
+    let description = describe::describe(&app.model, &source, span.start, &blocks)?;
+    let body = serde_json::to_string(&description)?;
+
+    if let Ok(mut known) = app.descriptions.lock() {
+        known.insert(key, body.clone());
+    }
+
+    Ok(body)
+}
+
+/// Changes when the code or the model does, and only then: a function
+/// that merely moved keeps its description.
+fn description_key(model: &str, source: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+
+    (model, source).hash(&mut hasher);
+
+    hasher.finish()
 }
 
 async fn diff_json(State(app): State<Arc<App>>) -> Result<Json<Review>, StatusCode> {

@@ -60,8 +60,8 @@ export function createFlowPanel(element, loadOutline, onPick) {
       return;
     }
 
-    node.chart ??= await layoutChart(node.outline);
-    heading.textContent = `${node.name} · ${HINT}`;
+    node.chart ??= await layoutChart(node.told ?? node.outline);
+    heading.textContent = `${node.name} · ${node.purpose ?? HINT}`;
 
     // Another node may have been selected while this one was laid out.
     canvas.replaceChildren();
@@ -83,5 +83,5 @@ export function createFlowPanel(element, loadOutline, onPick) {
     }
   });
 
-  return { toggle, follow };
+  return { toggle, follow, isOpen };
 }

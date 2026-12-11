@@ -4,6 +4,7 @@
 const GRAPH_URL = "/graph";
 const SOURCE_URL = "/source";
 const OUTLINE_URL = "/outline";
+const DESCRIBE_URL = "/describe";
 const EVENTS_URL = "/events";
 const DIFF_URL = "/diff";
 const TOUR_URL = "/tour";
@@ -60,6 +61,26 @@ export async function fetchOutline(span) {
     end: span.end,
   });
   const response = await get(`${OUTLINE_URL}?${query}`);
+
+  return response.json();
+}
+
+// The function at `span` in words, from the language model. Slow the
+// first time, so ask only for what the user is looking at.
+//   { purpose: "Updates … after an edit.",
+//     blocks: [{ title: "Read the file", says: "Reads …", minor: false }] }
+export async function fetchDescription(span) {
+  const query = new URLSearchParams({
+    file: span.file,
+    start: span.start,
+    end: span.end,
+  });
+  const response = await fetch(`${DESCRIBE_URL}?${query}`);
+
+  // The body says why, e.g. that the API key is not set.
+  if (!response.ok) {
+    throw new Error(await response.text());
+  }
 
   return response.json();
 }

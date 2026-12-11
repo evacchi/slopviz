@@ -8,9 +8,11 @@
 //   [ and ] through a review's changes
 //   or a tour's stops, space to play them,
 //   s to show functions as summaries or code,
-//   f for the flowchart of the selected function
+//   f for the flowchart of the selected function;
+//   with either on, the selected function is described in words
 
 import {
+  fetchDescription,
   fetchDiff,
   fetchGraph,
   fetchOutline,
@@ -26,9 +28,12 @@ import { describeStops, listStops, markReview } from "./review.js";
 import { createSidebar } from "./sidebar.js";
 import { el } from "./svg.js";
 import { buildTree } from "./tree.js";
+import { applyWords } from "./words.js";
 
 // Set on <body> while the jump modifier is held, to style jump targets.
 const JUMPING_CLASS = "jumping";
+
+const FUNCTION_KIND = "function";
 
 // Keys that step through the changes of a review, or a tour's stops.
 const NEXT_KEY = "]";
@@ -139,6 +144,54 @@ async function main() {
     renderer.select(node);
     sidebar.select(node);
     flow.follow(node);
+    tell(node);
+  }
+
+  // Whether functions show their summary in place of their code.
+  let summarizing = false;
+
+  // Gets `node` described in words, once, if a view that shows words is on.
+  // Only for the node being looked at: the model takes seconds per function.
+  //
+  //   select ──► outline ──► model ──► words on the blocks and the flowchart
+  async function tell(node) {
+    const wanted = summarizing || flow.isOpen();
+
+    if (!wanted || node.kind !== FUNCTION_KIND || node.told !== undefined || node.telling) {
+      return;
+    }
+
+    node.telling = true;
+    node.outline ??= await fetchOutline(node.span);
+
+    if (node.outline.length > 0) {
+      status.textContent = `describing ${node.name}…`;
+      await putInWords(node);
+    }
+
+    node.telling = false;
+  }
+
+  async function putInWords(node) {
+    try {
+      const { purpose, blocks } = await fetchDescription(node.span);
+
+      Object.assign(node, {
+        purpose,
+        told: applyWords(node.outline, blocks),
+        chart: undefined,
+      });
+      status.textContent = "";
+    } catch (error) {
+      status.textContent = `no description of ${node.name}: ${error.message}`;
+      return;
+    }
+
+    renderer.refresh(node);
+
+    if (node === selected) {
+      flow.follow(node);
+    }
   }
 
   // Selects `node`, flies to it, and records it for back/forward.
@@ -254,9 +307,16 @@ async function main() {
     }
 
     if (event.key === SUMMARY_KEY) {
-      const showing = renderer.toggleSummary() ? "summaries" : "code";
+      summarizing = renderer.toggleSummary();
+
+      const showing = summarizing ? "summaries" : "code";
 
       status.textContent = `functions show ${showing} · ${SUMMARY_KEY} to switch`;
+    }
+
+    // Either view just came on: put the selected function in words.
+    if ((event.key === CHART_KEY || event.key === SUMMARY_KEY) && selected !== null) {
+      tell(selected);
     }
 
     if (event.key === PLAY_KEY && stops.length > 0) {
@@ -310,6 +370,8 @@ async function main() {
         source: undefined,
         outline: undefined,
         chart: undefined,
+        told: undefined,
+        purpose: undefined,
       });
       leaves.push(node);
     }

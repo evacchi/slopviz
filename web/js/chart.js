@@ -129,7 +129,9 @@ function toChart(blocks) {
 
   const add = (block, shape) => {
     const mark = EXIT_MARKS[block.exit];
-    const label = mark === undefined ? cut(block.label, MAX_LABEL) : `${cut(block.label, MAX_LABEL)} ${mark}`;
+    // A described block has a title made for a box this size.
+    const name = cut(block.title ?? block.label, MAX_LABEL);
+    const label = mark === undefined ? name : `${name} ${mark}`;
     const padding = shape === DECISION ? DECISION_PADDING : STEP_PADDING;
     const id = `s${steps.length}`;
 
