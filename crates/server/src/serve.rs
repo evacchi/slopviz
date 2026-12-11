@@ -4,6 +4,7 @@
 //! GET  /graph                      nodes + edges (JSON)
 //! GET  /source?file=&start=&end=   source lines of a span (text)
 //! GET  /diff                       nodes changed since the base (JSON)
+//! GET  /tour                       the tour being played, or null (JSON)
 //! POST /events                     a Command from an agent
 //! GET  /events                     Updates, as server-sent events
 //! GET  /*                          viewer files from web/
@@ -31,6 +32,7 @@ use tokio_stream::{Stream, StreamExt};
 use tower_http::services::ServeDir;
 
 use crate::events::{Command, Moved, Update};
+use crate::tour::{Playlist, Tour};
 
 pub(crate) const PORT: u16 = 7878;
 pub(crate) const EVENTS_ROUTE: &str = "/events";
@@ -38,6 +40,13 @@ pub(crate) const EVENTS_ROUTE: &str = "/events";
 const GRAPH_ROUTE: &str = "/graph";
 const SOURCE_ROUTE: &str = "/source";
 const DIFF_ROUTE: &str = "/diff";
+const TOUR_ROUTE: &str = "/tour";
+
+/// Sent back when a command names nothing in the graph.
+const NO_MATCH: &str = "nothing in the graph matches";
+
+/// Sent back when a lock is poisoned: a request panicked while holding it.
+const LOST: &str = "server state lost";
 const JSON: &str = "application/json";
 
 /// Updates a slow viewer may fall behind by before it skips some.
@@ -55,6 +64,9 @@ struct App {
 
     /// The revision under review, if any.
     base: RwLock<Option<String>>,
+
+    /// The tour being played, if any.
+    tour: RwLock<Option<Tour>>,
 
     /// Updates, already serialized.
     updates: broadcast::Sender<String>,
@@ -90,6 +102,7 @@ pub(crate) async fn run(
         repo,
         graph: RwLock::new(graph),
         base: RwLock::new(base),
+        tour: RwLock::new(None),
         updates,
         stale: Notify::new(),
     });
@@ -100,6 +113,7 @@ pub(crate) async fn run(
         .route(GRAPH_ROUTE, get(graph_json))
         .route(SOURCE_ROUTE, get(source_text))
         .route(DIFF_ROUTE, get(diff_json))
+        .route(TOUR_ROUTE, get(tour_json))
         .route(EVENTS_ROUTE, get(subscribe).post(publish))
         .fallback_service(ServeDir::new(WEB_DIR))
         .with_state(state);
@@ -198,6 +212,14 @@ fn review(app: &App, base: Option<String>) -> Option<Review> {
     Some(Review { base, changes })
 }
 
+async fn tour_json(State(app): State<Arc<App>>) -> Result<Json<Option<Playlist>>, StatusCode> {
+    let tour = app.tour.read().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let graph = app.graph.read().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    // A step that no longer resolves, e.g. after a rename, ends the tour.
+    Ok(Json(tour.as_ref().and_then(|tour| tour.resolve(&graph).ok())))
+}
+
 async fn subscribe(
     State(app): State<Arc<App>>,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
@@ -209,16 +231,44 @@ async fn subscribe(
     Sse::new(stream).keep_alive(KeepAlive::default())
 }
 
-async fn publish(State(app): State<Arc<App>>, Json(command): Json<Command>) -> StatusCode {
-    let Some(updates) = resolve(&app, command) else {
-        return StatusCode::NOT_FOUND;
+async fn publish(
+    State(app): State<Arc<App>>,
+    Json(command): Json<Command>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    let updates = match command {
+        Command::Tour { tour } => start_tour(&app, tour),
+        command => resolve(&app, command).ok_or_else(|| NO_MATCH.to_string()),
     };
 
-    for update in updates {
+    for update in updates.map_err(|cause| (StatusCode::NOT_FOUND, cause))? {
         send(&app, &update);
     }
 
-    StatusCode::ACCEPTED
+    Ok(StatusCode::ACCEPTED)
+}
+
+/// Keeps `tour` for the viewers, along with the revision it reviews.
+/// Fails, saying why, when a step or the revision names nothing.
+fn start_tour(app: &App, tour: Option<Tour>) -> Result<Vec<Update>, String> {
+    let mut updates = Vec::new();
+
+    if let Some(tour) = &tour {
+        let graph = app.graph.read().map_err(|_| LOST.to_string())?;
+
+        tour.resolve(&graph)?;
+
+        if let Some(base) = &tour.base {
+            extract::diff(&graph, &app.repo, base).map_err(|error| error.to_string())?;
+
+            *app.base.write().map_err(|_| LOST.to_string())? = Some(base.clone());
+            updates.push(Update::Diff);
+        }
+    }
+
+    *app.tour.write().map_err(|_| LOST.to_string())? = tour;
+    updates.push(Update::Tour);
+
+    Ok(updates)
 }
 
 /// Turns a command into updates. None when it names nothing in the graph.
@@ -277,6 +327,9 @@ fn resolve(app: &App, command: Command) -> Option<Vec<Update>> {
 
             Some(vec![Update::Diff])
         }
+
+        // Handled by `start_tour`, which can say why it failed.
+        Command::Tour { .. } => None,
     }
 }
 

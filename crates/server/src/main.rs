@@ -6,11 +6,13 @@
 //! viz touch <file>          report an edit; the viewer follows it
 //! viz hook                  same, from a Claude Code hook payload
 //! viz diff [base]           review the changes since a revision
+//! viz tour [file]           play a tour: captions over ordered stops
 //! ```
 
 mod client;
 mod events;
 mod serve;
+mod tour;
 
 use std::path::PathBuf;
 
@@ -69,6 +71,9 @@ enum Action {
 
     /// Mark what changed since a revision, e.g. `main`. Without one, stop.
     Diff { base: Option<String> },
+
+    /// Play the tour in a JSON file. Without one, end the tour.
+    Tour { file: Option<PathBuf> },
 }
 
 fn main() -> anyhow::Result<()> {
@@ -94,6 +99,8 @@ fn main() -> anyhow::Result<()> {
         }
 
         Action::Diff { base } => client::send(&Command::Diff { base }),
+
+        Action::Tour { file } => client::send_tour(file.as_deref()),
     }
 }
 

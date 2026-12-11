@@ -1,4 +1,5 @@
-// Puts a review's changes on the tree, so every level can show them.
+// Puts a review's changes on the tree, so every level can show them,
+// and lists the stops to step through.
 //
 //   review.changes: [{ id: "swim::node::…new().", lines: [{ start, end, kind }] }]
 //
@@ -49,17 +50,33 @@ function collect(node, stops) {
   }
 }
 
-// e.g. "diff vs main · 3/12 · [ ] to step"
-export function describeReview(review, stops, current) {
-  if (review.base === null) {
+// The places [ and ] step through: a tour's stops, else the changes.
+//
+//   { node, lines: { start, end } | null, say: "caption" }
+export function listStops(nodes, changed, tour) {
+  if (tour === null) {
+    return changed.map((node) => ({ node, lines: node.diff[0] ?? null, say: "" }));
+  }
+
+  return tour.stops
+    .filter((stop) => nodes.has(stop.id))
+    .map((stop) => ({ node: nodes.get(stop.id), lines: stop.lines, say: stop.say }));
+}
+
+// e.g. "diff vs main · 3/12 · [ ] step · space play"
+export function describeStops({ review, tour, total, position, playing }) {
+  const label = tour?.title ?? (review.base === null ? "" : `diff vs ${review.base}`);
+
+  if (label === "") {
     return "";
   }
 
-  if (stops.length === 0) {
-    return `diff vs ${review.base} · no changes`;
+  if (total === 0) {
+    return `${label} · no changes`;
   }
 
-  const position = current === -1 ? stops.length : `${current + 1}/${stops.length}`;
+  const place = position === -1 ? total : `${position + 1}/${total}`;
+  const keys = playing ? "space pause" : "[ ] step · space play";
 
-  return `diff vs ${review.base} · ${position} · [ ] to step`;
+  return `${label} · ${place} · ${keys}`;
 }

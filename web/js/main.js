@@ -6,12 +6,13 @@
 //   cmd-click in code, back/forward,
 //   updates pushed by an agent,
 //   [ and ] through a review's changes
+//   or a tour's stops, space to play them
 
-import { fetchDiff, fetchGraph, fetchSource, subscribe } from "./api.js";
+import { fetchDiff, fetchGraph, fetchSource, fetchTour, subscribe } from "./api.js";
 import { createCamera } from "./camera.js";
 import { layout, lineRegion, resize } from "./layout.js";
 import { createRenderer } from "./render.js";
-import { describeReview, markReview } from "./review.js";
+import { describeStops, listStops, markReview } from "./review.js";
 import { createSidebar } from "./sidebar.js";
 import { el } from "./svg.js";
 import { buildTree } from "./tree.js";
@@ -19,9 +20,14 @@ import { buildTree } from "./tree.js";
 // Set on <body> while the jump modifier is held, to style jump targets.
 const JUMPING_CLASS = "jumping";
 
-// Keys that step through the changes of a review.
+// Keys that step through the changes of a review, or a tour's stops.
 const NEXT_KEY = "]";
 const PREVIOUS_KEY = "[";
+const PLAY_KEY = " ";
+
+// While playing, a stop stays up long enough to read its caption.
+const READ_MS = 2500;
+const READ_MS_PER_CHAR = 55;
 
 async function main() {
   const canvas = document.getElementById("canvas");
@@ -39,15 +45,22 @@ async function main() {
   let sidebar = null;
   let selected = null;
 
-  // What is under review, and its changed nodes in tree order.
+  // What is under review, the tour being played, and the stops that
+  // [ and ] step through. `position` is -1 before the first stop.
   let review = { base: null, changes: [] };
+  let tour = null;
   let stops = [];
+  let position = -1;
+
+  // The timer of the next stop while playing, else null.
+  let playing = null;
 
   // Fetches the graph and positions it.
   async function load() {
     status.textContent = "loading graph…";
     const next = buildTree(await fetchGraph());
     review = await fetchDiff();
+    tour = await fetchTour();
 
     await layout(next, (done, total) => {
       status.textContent = `layout ${done}/${total}`;
@@ -64,17 +77,33 @@ async function main() {
     tree = next;
     nodes = indexById(tree);
     carryMarks(previous, nodes);
-    stops = markReview(tree, nodes, review);
+    plan();
 
     viewport.replaceChildren();
     renderer = createRenderer(viewport, tree, fetchSource);
     listTree();
   }
 
+  // Marks the changes on the tree and lists the stops again.
+  function plan() {
+    stops = listStops(nodes, markReview(tree, nodes, review), tour);
+    position = Math.min(position, stops.length - 1);
+  }
+
   function listTree() {
     panel.replaceChildren();
     sidebar = createSidebar(panel, tree, goTo);
-    reviewLine.textContent = describeReview(review, stops, stops.indexOf(selected));
+    describe();
+  }
+
+  function describe() {
+    reviewLine.textContent = describeStops({
+      review,
+      tour,
+      total: stops.length,
+      position,
+      playing: playing !== null,
+    });
   }
 
   mount(await load());
@@ -87,7 +116,6 @@ async function main() {
     selected = node;
     renderer.select(node);
     sidebar.select(node);
-    reviewLine.textContent = describeReview(review, stops, stops.indexOf(node));
   }
 
   // Selects `node`, flies to it, and records it for back/forward.
@@ -129,21 +157,63 @@ async function main() {
 
   trackJumpKey();
 
-  // Flies to the next or previous change, wrapping around.
+  // Flies to the next or previous stop, wrapping around.
   function step(by) {
     if (stops.length === 0) {
       return;
     }
 
-    // From outside the review, forward starts at the first change.
-    const current = stops.indexOf(selected);
-    const from = current === -1 && by < 0 ? 0 : current;
-    const node = stops[(from + by + stops.length) % stops.length];
-    const first = node.diff[0];
+    // Before the first stop, backward goes to the last one.
+    const from = position === -1 && by < 0 ? 0 : position;
 
+    position = (from + by + stops.length) % stops.length;
+    visit(stops[position]);
+  }
+
+  function visit({ node, lines, say }) {
+    const isCode = node.children.length === 0 && node.span !== null;
+    const region = isCode && lines !== null ? lineRegion(node, lines) : null;
+
+    renderer.mark(node, { lines: null, changed: false });
     show(node);
-    camera.flyTo(node, first === undefined ? null : lineRegion(node, first));
+    camera.flyTo(node, region);
+    caption.textContent = say;
+    describe();
     history.pushState(null, "", `#${encodeURIComponent(node.id)}`);
+  }
+
+  // Plays the stops one after the other, up to the last one.
+  //
+  //   space ──► step ──wait for the caption to be read──► step ──► … ──► stop
+  function advance() {
+    if (position >= stops.length - 1) {
+      pause();
+      return;
+    }
+
+    step(1);
+    playing = setTimeout(advance, READ_MS + stops[position].say.length * READ_MS_PER_CHAR);
+    describe();
+  }
+
+  function pause() {
+    clearTimeout(playing);
+    playing = null;
+    describe();
+  }
+
+  function togglePlay() {
+    if (playing !== null) {
+      pause();
+      return;
+    }
+
+    // At the end, play again from the start.
+    if (position >= stops.length - 1) {
+      position = -1;
+    }
+
+    advance();
   }
 
   window.addEventListener("keydown", (event) => {
@@ -154,18 +224,38 @@ async function main() {
     if (event.key === PREVIOUS_KEY) {
       step(-1);
     }
+
+    if (event.key === PLAY_KEY && stops.length > 0) {
+      // Space would also scroll the tree view.
+      event.preventDefault();
+      togglePlay();
+    }
   });
 
   // The review changed: mark the same tree again.
   async function applyDiff() {
     review = await fetchDiff();
-    stops = markReview(tree, nodes, review);
+    plan();
 
     renderer.rebuild();
     listTree();
 
     if (selected !== null) {
       show(selected);
+    }
+  }
+
+  // A tour started or ended: open on its first stop.
+  async function applyTour() {
+    tour = await fetchTour();
+    pause();
+    plan();
+    position = -1;
+    caption.textContent = "";
+    describe();
+
+    if (tour !== null) {
+      step(1);
     }
   }
 
@@ -229,6 +319,8 @@ async function main() {
         return applyReload();
       case "diff":
         return applyDiff();
+      case "tour":
+        return applyTour();
       default:
         return applyFocus(update);
     }

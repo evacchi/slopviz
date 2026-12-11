@@ -1,9 +1,11 @@
 //! The agent's side of the event channel: posts commands to the server.
 
 use std::io::{self, Read};
+use std::path::Path;
 use std::time::Duration;
 use std::{fs, net::Ipv4Addr};
 
+use anyhow::bail;
 use serde::Deserialize;
 
 use crate::events::{Command, Lines};
@@ -15,9 +17,23 @@ const TIMEOUT: Duration = Duration::from_secs(2);
 pub(crate) fn send(command: &Command) -> anyhow::Result<()> {
     let url = format!("http://{}:{PORT}{EVENTS_ROUTE}", Ipv4Addr::LOCALHOST);
 
-    ureq::post(&url).timeout(TIMEOUT).send_json(command)?;
+    match ureq::post(&url).timeout(TIMEOUT).send_json(command) {
+        Ok(_) => Ok(()),
 
-    Ok(())
+        // The server says why it refused, e.g. which tour step is wrong.
+        Err(ureq::Error::Status(_, response)) => bail!("refused: {}", response.into_string()?),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Starts the tour written in `file`, or ends the current one.
+pub(crate) fn send_tour(file: Option<&Path>) -> anyhow::Result<()> {
+    let tour = match file {
+        Some(file) => Some(serde_json::from_str(&fs::read_to_string(file)?)?),
+        None => None,
+    };
+
+    send(&Command::Tour { tour })
 }
 
 /// What Claude Code passes on stdin to a PostToolUse hook, trimmed to

@@ -7,6 +7,8 @@
 use extract::{Reference, Span};
 use serde::{Deserialize, Serialize};
 
+use crate::tour::Tour;
+
 /// What an agent asks the viewer to show.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
@@ -23,6 +25,9 @@ pub(crate) enum Command {
 
     /// Review the changes since a revision, e.g. `main`. None stops.
     Diff { base: Option<String> },
+
+    /// Play a tour. None ends it.
+    Tour { tour: Option<Tour> },
 }
 
 /// 1-based inclusive lines.
@@ -52,6 +57,9 @@ pub(crate) enum Update {
 
     /// What is under review changed: fetch the diff again.
     Diff,
+
+    /// The tour changed: fetch it again.
+    Tour,
 }
 
 #[derive(Debug, Serialize)]

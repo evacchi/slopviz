@@ -5,6 +5,7 @@ const GRAPH_URL = "/graph";
 const SOURCE_URL = "/source";
 const EVENTS_URL = "/events";
 const DIFF_URL = "/diff";
+const TOUR_URL = "/tour";
 
 // Calls `onUpdate` for every update the server pushes, e.g.
 //   { type: "focus", id: "swim::node", lines: null, say: "…", changed: false }
@@ -24,6 +25,14 @@ export async function fetchGraph() {
 //   { base: "main", changes: [{ id: "swim::node", lines: [] }] }
 export async function fetchDiff() {
   const response = await get(DIFF_URL);
+
+  return response.json();
+}
+
+// The tour being played, or null, e.g.
+//   { title: "Add retries", stops: [{ id: "swim::node", lines: null, say: "…" }] }
+export async function fetchTour() {
+  const response = await get(TOUR_URL);
 
   return response.json();
 }
