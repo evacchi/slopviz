@@ -1,7 +1,7 @@
-# viz
+# slopviz
 
 Navigate a Rust workspace by zooming: crates, then modules, then
-functions and types, then code.
+functions and types, then code. The command is `viz`.
 
 ```text
 rust-analyzer ──► extract ──► graph ──► viz serve ──► browser
