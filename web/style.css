@@ -15,6 +15,11 @@
 
   --changed: light-dark(#f59e0b, #fbbf24);
 
+  --diff: light-dark(#7c3aed, #a78bfa);
+  --diff-added: light-dark(#16a34a, #4ade80);
+  --diff-modified: light-dark(#2563eb, #60a5fa);
+  --diff-removed: light-dark(#dc2626, #f87171);
+
   --syntax-keyword: light-dark(#a626a4, #c678dd);
   --syntax-string: light-dark(#3f8a3e, #98c379);
   --syntax-comment: light-dark(#8e9097, #7f848e);
@@ -97,6 +102,16 @@ main {
 #sidebar li.expanded > .row > .caret::before { content: "▾"; }
 #sidebar li.leaf > .row > .caret::before { content: ""; }
 
+/* Changed nodes at or below this row, in a review. */
+#sidebar .badge {
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--diff);
+  color: white;
+  font-size: 11px;
+}
+
 #sidebar .row.function { opacity: 0.85; }
 #sidebar .row.file { font-style: italic; }
 
@@ -114,6 +129,20 @@ main {
   bottom: 10px;
   color: var(--text);
   opacity: 0.7;
+}
+
+#review {
+  position: absolute;
+  right: 12px;
+  top: 10px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: var(--diff);
+  color: white;
+}
+
+#review:empty {
+  display: none;
 }
 
 .node rect {
@@ -159,6 +188,21 @@ main {
 .node text.line-number {
   opacity: 0.4;
 }
+
+/* Differs from the revision under review, or holds something that does. */
+.node.diff > rect {
+  stroke: var(--diff);
+  stroke-width: 2px;
+}
+
+.diff-lines {
+  stroke: none;
+  opacity: 0.2;
+}
+
+.diff-lines.added { fill: var(--diff-added); }
+.diff-lines.modified { fill: var(--diff-modified); }
+.diff-lines.removed { fill: var(--diff-removed); opacity: 0.8; }
 
 /* Edited by an agent: stays tinted, and pulses when it happens. */
 .node.touched > rect {

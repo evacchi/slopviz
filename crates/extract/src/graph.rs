@@ -53,6 +53,20 @@ impl Graph {
 
         self.node(in_file().next()?.parent.as_deref()?)
     }
+
+    /// The functions sharing lines with `lines`, each with the shared part.
+    ///
+    /// e.g. lines 10..=14 over `fn a` at 8..=12 gives (a, (10, 12)).
+    pub(crate) fn overlapping(&self, file: &str, lines: (u32, u32)) -> Vec<(&Node, (u32, u32))> {
+        self.nodes
+            .iter()
+            .filter_map(|node| {
+                let span = node.span.as_ref().filter(|span| span.file == file)?;
+
+                Some((node, span.clip(lines)?))
+            })
+            .collect()
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -76,6 +90,14 @@ impl Span {
         let last = self.end.min(end);
 
         (last + 1).saturating_sub(first)
+    }
+
+    /// The part of `start..=end` inside the span, if any.
+    fn clip(&self, (start, end): (u32, u32)) -> Option<(u32, u32)> {
+        let first = self.start.max(start);
+        let last = self.end.min(end);
+
+        (first <= last).then_some((first, last))
     }
 }
 

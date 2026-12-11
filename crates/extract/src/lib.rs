@@ -4,9 +4,13 @@
 //! cargo metadata ─────► cargo ─┐
 //!                              ├─► Graph
 //! rust-analyzer scip ─► scip ──┘
+//!
+//! git diff ───────────► git ─────► diff ──► Changes, by node of the Graph
 //! ```
 
 mod cargo;
+mod diff;
+mod git;
 mod graph;
 mod scip;
 mod source;
@@ -18,6 +22,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::{env, io, process};
 
+pub use diff::{Change, ChangedLines};
+pub use git::{ChangeKind, GitError};
 pub use graph::{Edge, EdgeKind, Graph, Node, NodeKind, Reference, Span};
 
 use graph::{ID_SEPARATOR, ROOT_ID};
@@ -48,6 +54,9 @@ pub enum Error {
 
     #[error("cannot parse source: {0}")]
     SourceParse(syn::Error),
+
+    #[error(transparent)]
+    Git(#[from] GitError),
 }
 
 /// Where the SCIP index comes from.
@@ -86,6 +95,14 @@ pub fn extract(repo: &Path, source: IndexSource) -> Result<Graph, Error> {
 /// The source text of `span`, for the code view.
 pub fn read_source(repo: &Path, span: &Span) -> Result<String, Error> {
     source::read(repo, span).map_err(Error::SourceRead)
+}
+
+/// The nodes that differ between the revision `base` and the working
+/// tree, e.g. against `main` to review a branch.
+pub fn diff(graph: &Graph, repo: &Path, base: &str) -> Result<Vec<Change>, Error> {
+    let hunks = git::changes(repo, base)?;
+
+    Ok(diff::locate(graph, &hunks))
 }
 
 /// Re-reads `file` after an edit and moves its functions to where they

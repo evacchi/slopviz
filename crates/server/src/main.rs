@@ -5,6 +5,7 @@
 //! viz focus <id>            fly the viewer to a node
 //! viz touch <file>          report an edit; the viewer follows it
 //! viz hook                  same, from a Claude Code hook payload
+//! viz diff [base]           review the changes since a revision
 //! ```
 
 mod client;
@@ -35,6 +36,10 @@ enum Action {
         /// Reuse a SCIP index instead of running rust-analyzer.
         #[arg(long)]
         index: Option<PathBuf>,
+
+        /// Start reviewing the changes since this revision, e.g. `main`.
+        #[arg(long)]
+        diff: Option<String>,
     },
 
     /// Fly the viewer to a node, e.g. `swim::node`.
@@ -61,17 +66,20 @@ enum Action {
 
     /// Report the edit of a Claude Code PostToolUse payload on stdin.
     Hook,
+
+    /// Mark what changed since a revision, e.g. `main`. Without one, stop.
+    Diff { base: Option<String> },
 }
 
 fn main() -> anyhow::Result<()> {
     match Cli::parse().action {
-        Action::Serve { repo, index } => {
+        Action::Serve { repo, index, diff } => {
             let source = match index {
                 Some(path) => IndexSource::File(path),
                 None => IndexSource::Generate,
             };
 
-            tokio::runtime::Runtime::new()?.block_on(serve::run(repo, source))
+            tokio::runtime::Runtime::new()?.block_on(serve::run(repo, source, diff))
         }
 
         Action::Focus { id, say } => client::send(&Command::Focus { id, say }),
@@ -84,6 +92,8 @@ fn main() -> anyhow::Result<()> {
 
             Ok(())
         }
+
+        Action::Diff { base } => client::send(&Command::Diff { base }),
     }
 }
 

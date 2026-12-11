@@ -40,6 +40,11 @@ export function createSidebar(element, root, onPick) {
     });
 
     row.append(caret, name);
+
+    if (node.diffCount > 0) {
+      row.append(createBadge(node));
+    }
+
     item.append(row, list);
     items.set(node, { item, row, list, filled: false });
 
@@ -90,6 +95,16 @@ export function createSidebar(element, root, onPick) {
   expand(root);
 
   return { select };
+}
+
+// How many nodes changed at or below `node`, in a review.
+function createBadge(node) {
+  const badge = document.createElement("span");
+
+  badge.className = "badge";
+  badge.textContent = node.diffCount;
+
+  return badge;
 }
 
 // Containers first, then by name.

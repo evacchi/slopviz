@@ -20,6 +20,9 @@ pub(crate) enum Command {
         lines: Option<Lines>,
         say: Option<String>,
     },
+
+    /// Review the changes since a revision, e.g. `main`. None stops.
+    Diff { base: Option<String> },
 }
 
 /// 1-based inclusive lines.
@@ -46,6 +49,9 @@ pub(crate) enum Update {
         say: Option<String>,
         changed: bool,
     },
+
+    /// What is under review changed: fetch the diff again.
+    Diff,
 }
 
 #[derive(Debug, Serialize)]

@@ -3,6 +3,7 @@
 //! ```text
 //! GET  /graph                      nodes + edges (JSON)
 //! GET  /source?file=&start=&end=   source lines of a span (text)
+//! GET  /diff                       nodes changed since the base (JSON)
 //! POST /events                     a Command from an agent
 //! GET  /events                     Updates, as server-sent events
 //! GET  /*                          viewer files from web/
@@ -20,7 +21,8 @@ use axum::response::IntoResponse;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::routing::get;
 use axum::{Json, Router};
-use extract::{Graph, IndexSource, Span};
+use extract::{Change, Graph, IndexSource, Span};
+use serde::Serialize;
 use tokio::net::TcpListener;
 use tokio::sync::{Notify, broadcast};
 use tokio::time::timeout;
@@ -35,6 +37,7 @@ pub(crate) const EVENTS_ROUTE: &str = "/events";
 
 const GRAPH_ROUTE: &str = "/graph";
 const SOURCE_ROUTE: &str = "/source";
+const DIFF_ROUTE: &str = "/diff";
 const JSON: &str = "application/json";
 
 /// Updates a slow viewer may fall behind by before it skips some.
@@ -50,6 +53,9 @@ struct App {
     repo: PathBuf,
     graph: RwLock<Graph>,
 
+    /// The revision under review, if any.
+    base: RwLock<Option<String>>,
+
     /// Updates, already serialized.
     updates: broadcast::Sender<String>,
 
@@ -57,15 +63,33 @@ struct App {
     stale: Notify,
 }
 
-pub(crate) async fn run(repo: PathBuf, source: IndexSource) -> anyhow::Result<()> {
+/// The overlay of a review. Without a base, there are no changes.
+#[derive(Serialize)]
+struct Review {
+    base: Option<String>,
+    changes: Vec<Change>,
+}
+
+pub(crate) async fn run(
+    repo: PathBuf,
+    source: IndexSource,
+    base: Option<String>,
+) -> anyhow::Result<()> {
     // Canonical, so absolute paths sent by agents can be made relative.
     let repo = repo.canonicalize()?;
     let graph = extract::extract(&repo, source)?;
+
+    // Fail now on an unknown revision, not on the viewer's first fetch.
+    if let Some(base) = &base {
+        extract::diff(&graph, &repo, base)?;
+    }
+
     let (updates, _) = broadcast::channel(BACKLOG);
 
     let state = Arc::new(App {
         repo,
         graph: RwLock::new(graph),
+        base: RwLock::new(base),
         updates,
         stale: Notify::new(),
     });
@@ -75,6 +99,7 @@ pub(crate) async fn run(repo: PathBuf, source: IndexSource) -> anyhow::Result<()
     let app = Router::new()
         .route(GRAPH_ROUTE, get(graph_json))
         .route(SOURCE_ROUTE, get(source_text))
+        .route(DIFF_ROUTE, get(diff_json))
         .route(EVENTS_ROUTE, get(subscribe).post(publish))
         .fallback_service(ServeDir::new(WEB_DIR))
         .with_state(state);
@@ -157,6 +182,22 @@ async fn source_text(
     extract::read_source(&app.repo, &span).map_err(|_| StatusCode::NOT_FOUND)
 }
 
+async fn diff_json(State(app): State<Arc<App>>) -> Result<Json<Review>, StatusCode> {
+    let base = app.base.read().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.clone();
+
+    review(&app, base).map(Json).ok_or(StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+/// None when git cannot diff against `base`.
+fn review(app: &App, base: Option<String>) -> Option<Review> {
+    let changes = match &base {
+        Some(base) => extract::diff(&*app.graph.read().ok()?, &app.repo, base).ok()?,
+        None => Vec::new(),
+    };
+
+    Some(Review { base, changes })
+}
+
 async fn subscribe(
     State(app): State<Arc<App>>,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
@@ -220,7 +261,21 @@ fn resolve(app: &App, command: Command) -> Option<Vec<Update>> {
                 changed: true,
             });
 
+            // An edit changes what differs from the base.
+            if app.base.read().ok()?.is_some() {
+                updates.push(Update::Diff);
+            }
+
             Some(updates)
+        }
+
+        Command::Diff { base } => {
+            // Fails on an unknown revision, before it is kept.
+            review(app, base.clone())?;
+
+            *app.base.write().ok()? = base;
+
+            Some(vec![Update::Diff])
         }
     }
 }

@@ -4,6 +4,7 @@
 const GRAPH_URL = "/graph";
 const SOURCE_URL = "/source";
 const EVENTS_URL = "/events";
+const DIFF_URL = "/diff";
 
 // Calls `onUpdate` for every update the server pushes, e.g.
 //   { type: "focus", id: "swim::node", lines: null, say: "…", changed: false }
@@ -15,6 +16,14 @@ export function subscribe(onUpdate) {
 
 export async function fetchGraph() {
   const response = await get(GRAPH_URL);
+
+  return response.json();
+}
+
+// What changed since the revision under review, e.g.
+//   { base: "main", changes: [{ id: "swim::node", lines: [] }] }
+export async function fetchDiff() {
+  const response = await get(DIFF_URL);
 
   return response.json();
 }

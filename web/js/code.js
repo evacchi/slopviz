@@ -9,8 +9,17 @@ import { CODE, lineRegion } from "./layout.js";
 import { el, text } from "./svg.js";
 import { tokenize } from "./syntax.js";
 
+const REMOVED = "removed";
+
+// Thickness of the rule that stands for removed lines.
+const REMOVED_RULE = 3;
+
 export function drawCode(parent, node, source) {
   const refs = refsByLine(node.refs ?? []);
+
+  for (const lines of node.diff ?? []) {
+    parent.append(drawDiff(node, lines));
+  }
 
   if (node.lines !== undefined) {
     parent.append(drawChanged(node));
@@ -40,6 +49,25 @@ function drawChanged(node) {
   const { y, height } = lineRegion(node, node.lines);
 
   return el("rect", { class: "changed-lines", x: 0, y, width: node.width, height });
+}
+
+// A band behind lines that differ from the revision under review.
+// Removed lines are gone, so they show as a rule where they were:
+//
+//   12  let a = 1;     ░░ added
+//   13  let b = 2;     ░░
+//   14  call(a);
+//   ───────────────    removed after line 14
+function drawDiff(node, lines) {
+  const { y, height } = lineRegion(node, lines);
+  const band = { class: `diff-lines ${lines.kind}`, x: 0, y, width: node.width, height };
+
+  if (lines.kind === REMOVED) {
+    band.y = y + height - REMOVED_RULE / 2;
+    band.height = REMOVED_RULE;
+  }
+
+  return el("rect", band);
 }
 
 // Line -> its refs, sorted by column.

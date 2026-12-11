@@ -15,6 +15,9 @@ import { el, text } from "./svg.js";
 const TOUCHED_CLASS = "touched";
 const FLASH_CLASS = "flash";
 
+// On a node that differs, or holds one that does, in a review.
+const DIFF_CLASS = "diff";
+
 // SVG group -> the node it draws, to resolve clicks.
 const owners = new WeakMap();
 
@@ -261,6 +264,10 @@ function drawNode(node) {
 
   if (node.touched) {
     group.classList.add(TOUCHED_CLASS);
+  }
+
+  if (node.diffCount > 0) {
+    group.classList.add(DIFF_CLASS);
   }
 
   // Once per flash: the node may first be drawn when the camera arrives.

@@ -4,12 +4,14 @@
 //                                    ▲
 //   sidebar click, diagram click, ───┘
 //   cmd-click in code, back/forward,
-//   updates pushed by an agent
+//   updates pushed by an agent,
+//   [ and ] through a review's changes
 
-import { fetchGraph, fetchSource, subscribe } from "./api.js";
+import { fetchDiff, fetchGraph, fetchSource, subscribe } from "./api.js";
 import { createCamera } from "./camera.js";
 import { layout, lineRegion, resize } from "./layout.js";
 import { createRenderer } from "./render.js";
+import { describeReview, markReview } from "./review.js";
 import { createSidebar } from "./sidebar.js";
 import { el } from "./svg.js";
 import { buildTree } from "./tree.js";
@@ -17,10 +19,15 @@ import { buildTree } from "./tree.js";
 // Set on <body> while the jump modifier is held, to style jump targets.
 const JUMPING_CLASS = "jumping";
 
+// Keys that step through the changes of a review.
+const NEXT_KEY = "]";
+const PREVIOUS_KEY = "[";
+
 async function main() {
   const canvas = document.getElementById("canvas");
   const status = document.getElementById("status");
   const caption = document.getElementById("caption");
+  const reviewLine = document.getElementById("review");
   const panel = document.getElementById("sidebar");
   const viewport = el("g", {});
   canvas.append(viewport);
@@ -32,10 +39,15 @@ async function main() {
   let sidebar = null;
   let selected = null;
 
+  // What is under review, and its changed nodes in tree order.
+  let review = { base: null, changes: [] };
+  let stops = [];
+
   // Fetches the graph and positions it.
   async function load() {
     status.textContent = "loading graph…";
     const next = buildTree(await fetchGraph());
+    review = await fetchDiff();
 
     await layout(next, (done, total) => {
       status.textContent = `layout ${done}/${total}`;
@@ -52,11 +64,17 @@ async function main() {
     tree = next;
     nodes = indexById(tree);
     carryMarks(previous, nodes);
+    stops = markReview(tree, nodes, review);
 
     viewport.replaceChildren();
-    panel.replaceChildren();
     renderer = createRenderer(viewport, tree, fetchSource);
+    listTree();
+  }
+
+  function listTree() {
+    panel.replaceChildren();
     sidebar = createSidebar(panel, tree, goTo);
+    reviewLine.textContent = describeReview(review, stops, stops.indexOf(selected));
   }
 
   mount(await load());
@@ -69,6 +87,7 @@ async function main() {
     selected = node;
     renderer.select(node);
     sidebar.select(node);
+    reviewLine.textContent = describeReview(review, stops, stops.indexOf(node));
   }
 
   // Selects `node`, flies to it, and records it for back/forward.
@@ -109,6 +128,46 @@ async function main() {
   });
 
   trackJumpKey();
+
+  // Flies to the next or previous change, wrapping around.
+  function step(by) {
+    if (stops.length === 0) {
+      return;
+    }
+
+    // From outside the review, forward starts at the first change.
+    const current = stops.indexOf(selected);
+    const from = current === -1 && by < 0 ? 0 : current;
+    const node = stops[(from + by + stops.length) % stops.length];
+    const first = node.diff[0];
+
+    show(node);
+    camera.flyTo(node, first === undefined ? null : lineRegion(node, first));
+    history.pushState(null, "", `#${encodeURIComponent(node.id)}`);
+  }
+
+  window.addEventListener("keydown", (event) => {
+    if (event.key === NEXT_KEY) {
+      step(1);
+    }
+
+    if (event.key === PREVIOUS_KEY) {
+      step(-1);
+    }
+  });
+
+  // The review changed: mark the same tree again.
+  async function applyDiff() {
+    review = await fetchDiff();
+    stops = markReview(tree, nodes, review);
+
+    renderer.rebuild();
+    listTree();
+
+    if (selected !== null) {
+      show(selected);
+    }
+  }
 
   // Functions moved in their file: re-fit their boxes.
   async function applySpans(moved) {
@@ -168,6 +227,8 @@ async function main() {
         return applySpans(update.nodes);
       case "reload":
         return applyReload();
+      case "diff":
+        return applyDiff();
       default:
         return applyFocus(update);
     }
