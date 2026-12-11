@@ -6,7 +6,9 @@
 //   cmd-click in code, back/forward,
 //   updates pushed by an agent,
 //   [ and ] through a review's changes
-//   or a tour's stops, space to play them
+//   or a tour's stops, space to play them,
+//   s to show functions as summaries or code,
+//   f for the flowchart of the selected function
 
 import {
   fetchDiff,
@@ -18,6 +20,7 @@ import {
 } from "./api.js";
 import { createCamera } from "./camera.js";
 import { layout, lineRegion, resize } from "./layout.js";
+import { createFlowPanel } from "./flowpanel.js";
 import { createRenderer } from "./render.js";
 import { describeStops, listStops, markReview } from "./review.js";
 import { createSidebar } from "./sidebar.js";
@@ -32,6 +35,12 @@ const NEXT_KEY = "]";
 const PREVIOUS_KEY = "[";
 const PLAY_KEY = " ";
 
+// Opens and closes the flowchart of the selected function.
+const CHART_KEY = "f";
+
+// Switches functions between their code and a summary of it.
+const SUMMARY_KEY = "s";
+
 // While playing, a stop stays up long enough to read its caption.
 const READ_MS = 2500;
 const READ_MS_PER_CHAR = 55;
@@ -44,6 +53,12 @@ async function main() {
   const panel = document.getElementById("sidebar");
   const viewport = el("g", {});
   canvas.append(viewport);
+
+  // A click on a step of the flowchart flies to its lines in the code.
+  const flow = createFlowPanel(document.getElementById("flow"), fetchOutline, (node, block) => {
+    renderer.point(node, block);
+    camera.flyTo(node, lineRegion(node, block));
+  });
 
   // Replaced as a whole when the server rebuilds the graph.
   let tree = null;
@@ -123,6 +138,7 @@ async function main() {
     selected = node;
     renderer.select(node);
     sidebar.select(node);
+    flow.follow(node);
   }
 
   // Selects `node`, flies to it, and records it for back/forward.
@@ -182,6 +198,7 @@ async function main() {
     const region = isCode && lines !== null ? lineRegion(node, lines) : null;
 
     renderer.mark(node, { lines: null, changed: false });
+    renderer.point(node, isCode ? lines : null);
     show(node);
     camera.flyTo(node, region);
     caption.textContent = say;
@@ -232,6 +249,16 @@ async function main() {
       step(-1);
     }
 
+    if (event.key === CHART_KEY) {
+      flow.toggle(selected);
+    }
+
+    if (event.key === SUMMARY_KEY) {
+      const showing = renderer.toggleSummary() ? "summaries" : "code";
+
+      status.textContent = `functions show ${showing} · ${SUMMARY_KEY} to switch`;
+    }
+
     if (event.key === PLAY_KEY && stops.length > 0) {
       // Space would also scroll the tree view.
       event.preventDefault();
@@ -277,7 +304,13 @@ async function main() {
         continue;
       }
 
-      Object.assign(node, { span, refs, source: undefined, outline: undefined });
+      Object.assign(node, {
+        span,
+        refs,
+        source: undefined,
+        outline: undefined,
+        chart: undefined,
+      });
       leaves.push(node);
     }
 

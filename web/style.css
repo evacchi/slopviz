@@ -201,6 +201,66 @@ main {
 .block.changed > rect { fill: color-mix(in srgb, var(--diff) 22%, var(--block)); }
 .block.open.changed > rect { fill: none; stroke-width: 2px; }
 
+/* The flowchart of the selected function, over the right of the diagram. */
+#flow {
+  position: absolute;
+  top: 48px;
+  right: 12px;
+  bottom: 12px;
+  width: 42%;
+  display: none;
+  flex-direction: column;
+  border: 1px solid var(--stroke);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+}
+
+#flow.open {
+  display: flex;
+}
+
+#flow .heading {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--stroke);
+  opacity: 0.8;
+}
+
+#flow svg {
+  flex: 1;
+  min-height: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+#flow text {
+  fill: var(--text);
+  dominant-baseline: central;
+}
+
+#flow .block {
+  cursor: pointer;
+}
+
+/* The flowchart reuses the block colors. */
+.chart .block > rect,
+.chart .block > polygon {
+  fill: var(--block);
+  stroke: var(--stroke);
+  vector-effect: non-scaling-stroke;
+}
+
+.chart .block.loop > rect { stroke: var(--accent); }
+.chart .block.branch > polygon { stroke: var(--syntax-keyword); }
+.chart .block.guard > polygon { stroke: var(--changed); stroke-dasharray: 4 3; }
+.chart .block.changed > rect,
+.chart .block.changed > polygon { fill: color-mix(in srgb, var(--diff) 22%, var(--block)); }
+
+.label.centered { text-anchor: middle; }
+
+#flow text.flow-label {
+  fill: var(--edge);
+}
+
 /* Line metrics must match CODE in layout.js. */
 .node text.code,
 .node text.line-number {
@@ -216,6 +276,12 @@ main {
 .node.diff > rect {
   stroke: var(--diff);
   stroke-width: 2px;
+}
+
+.pointed-lines {
+  fill: var(--accent);
+  stroke: none;
+  opacity: 0.16;
 }
 
 .diff-lines {

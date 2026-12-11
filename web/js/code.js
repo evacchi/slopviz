@@ -25,6 +25,10 @@ export function drawCode(parent, node, source) {
     parent.append(drawChanged(node));
   }
 
+  if (node.pointed !== undefined) {
+    parent.append(drawPointed(node));
+  }
+
   for (const [i, tokens] of tokenize(source).entries()) {
     const line = node.span.start + i;
     const y = CODE.header + (i + 0.5) * CODE.lineHeight;
@@ -49,6 +53,13 @@ function drawChanged(node) {
   const { y, height } = lineRegion(node, node.lines);
 
   return el("rect", { class: "changed-lines", x: 0, y, width: node.width, height });
+}
+
+// A band behind the lines a tour stop or a flowchart step points at.
+function drawPointed(node) {
+  const { y, height } = lineRegion(node, node.pointed);
+
+  return el("rect", { class: "pointed-lines", x: 0, y, width: node.width, height });
 }
 
 // A band behind lines that differ from the revision under review.

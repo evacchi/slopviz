@@ -1,6 +1,6 @@
-// Draws a function's control flow as nested blocks: the level between
-// its name and its code. Blocks stack in source order; a row is one
-// leaf block or one container header.
+// Draws a function's control flow as nested blocks, in place of its
+// code. Blocks stack in source order; a row is one leaf block or one
+// container header.
 //
 //   ┌ refresh_file ──────────────────┐
 //   │ let text = read(file)?      ⤴  │   step that may fail
@@ -11,10 +11,9 @@
 //   │ Ok(moved)                   ⏎  │
 //   └────────────────────────────────┘
 //
-// Rows are taller than code lines, since a block folds several lines,
-// so the summary is readable before the code is. A container opens once
-// its rows are; until then it is one box with one big label, like a
-// closed module.
+// A block folds several lines, so rows are taller than code lines and
+// readable from further out. A container opens once its rows are; until
+// then it is one box with one big label, like a closed module.
 
 import { CODE } from "./layout.js";
 import { el, text } from "./svg.js";

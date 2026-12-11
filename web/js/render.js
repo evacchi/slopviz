@@ -1,7 +1,7 @@
 // Level-of-detail renderer. The layout is fixed; zooming only decides
 // which nodes are open, i.e. have their content in the DOM.
-// A container's content is its children. A function's is a summary of
-// its control flow, then, closer, its code.
+// A container's content is its children. A function's is its code or,
+// when summaries are on, its control flow as nested blocks.
 //
 //   closed:  ┌─────────┐      open:  ┌ swim ───────┐
 //            │  swim   │             │ ┌──┐  ┌──┐  │
@@ -30,11 +30,16 @@ const OPEN_PX = 420;
 const CODE_LINE_PX = 7;
 
 // What an open function shows.
+const FUNCTION_KIND = "function";
 const CODE_DETAIL = "code";
 const SUMMARY_DETAIL = "summary";
 
 // A function is asked for its summary once it is this tall on screen, in px.
 const SUMMARY_PX = 40;
+
+// Whether functions show their summary in place of their code.
+// Shared by every renderer, so it survives a reload of the graph.
+let summarizing = false;
 
 // Label sizing, relative to the box. Monospace glyphs are ~0.6em wide.
 const GLYPH_RATIO = 0.6;
@@ -125,7 +130,46 @@ export function createRenderer(viewport, root, load) {
     visit(root, view, load);
   }
 
-  return { update, select, nodeAt, mark, rebuild };
+  let pointed = null;
+
+  // Highlights `lines` of `node` until the next call. Null lines only
+  // clear the previous highlight.
+  function point(node, lines) {
+    const previous = pointed;
+
+    pointed = lines === null ? null : node;
+
+    if (previous !== null) {
+      previous.pointed = undefined;
+      redraw(previous);
+    }
+
+    if (pointed !== null) {
+      node.pointed = lines;
+      redraw(node);
+    }
+  }
+
+  // Draws an open function again, after what it shows changed.
+  function redraw(node) {
+    if (!node.open || !hasCode(node)) {
+      return;
+    }
+
+    close(node);
+    visit(root, view, load);
+  }
+
+  // Switches functions between code and summary. Returns whether
+  // summaries are now on.
+  function toggleSummary() {
+    summarizing = !summarizing;
+    visit(root, view, load);
+
+    return summarizing;
+  }
+
+  return { update, select, nodeAt, mark, point, rebuild, toggleSummary };
 }
 
 // Replays the flash animation, even when the node already has it.
@@ -180,7 +224,8 @@ function visit(node, view, load) {
 
 // What `node` shows at this zoom: null keeps it closed.
 //
-//   zoom ──►   title   │   summary   │   code
+//   zoom ──►        title   │   code
+//   summaries on:   title   │   summary   (code, if there is none)
 function detailOf(node, view) {
   if (node.children.length > 0) {
     return screenSize(node, view) >= OPEN_PX ? "children" : null;
@@ -192,14 +237,20 @@ function detailOf(node, view) {
 
   const scale = node.absScale * view.k;
 
-  if (CODE.lineHeight * scale >= CODE_LINE_PX) {
-    return CODE_DETAIL;
+  if (summarizing && hasSummary(node, scale)) {
+    return SUMMARY_DETAIL;
   }
 
-  // Until its outline is known, a function is assumed to have a summary.
-  const legible = node.outline === undefined || planSummary(node, node.outline, scale) !== null;
+  return CODE.lineHeight * scale >= CODE_LINE_PX ? CODE_DETAIL : null;
+}
 
-  return node.height * scale >= SUMMARY_PX && legible ? SUMMARY_DETAIL : null;
+// Until its outline is known, a function is assumed to have a summary.
+function hasSummary(node, scale) {
+  if (node.kind !== FUNCTION_KIND || node.height * scale < SUMMARY_PX) {
+    return false;
+  }
+
+  return node.outline === undefined || planSummary(node, node.outline, scale) !== null;
 }
 
 function hasCode(node) {
@@ -244,7 +295,7 @@ function open(node, detail, view, load) {
   }
 
   if (detail === SUMMARY_DETAIL) {
-    showSummary(node, content, view, load.outline);
+    showSummary(node, content, view, load);
   }
 }
 
@@ -279,16 +330,17 @@ async function showCode(node, content, loadSource) {
 }
 
 // Fetches the outline once, then draws it if the node is still open.
-async function showSummary(node, content, view, loadOutline) {
-  node.outline ??= await loadOutline(node.span);
+async function showSummary(node, content, view, load) {
+  node.outline ??= await load.outline(node.span);
 
   if (node.content !== content) {
     return;
   }
 
-  // Nothing to summarize, e.g. a one-line function: back to its title.
+  // Nothing to summarize, e.g. an empty function: its code or title instead.
   if (planSummary(node, node.outline, node.absScale * view.k) === null) {
     close(node);
+    visit(node, view, load);
     return;
   }
 
